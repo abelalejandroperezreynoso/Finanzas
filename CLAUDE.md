@@ -50,7 +50,7 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   `dashboard.html` (`GICS_SECTORES`): si cambia una, cambia la otra.
   `listado_sectores` (cálculo puro en `pesos.ts`) arma ya escrito el listado de empresas con sectores, subsectores y
   porcentajes ("Empresa (TICKER) · año fiscal 2025" y "Sector - Subsector 80%"), para que el usuario lo copie y se lo pase a
-  otra IA; el modelo lo pega tal cual en un bloque ``` y el chat le pone botón Copiar. Lo que hay que revisar
+  otra IA (todas, o sólo las que nombró: `empresas`, por ticker o nombre); el modelo lo pega tal cual en un bloque ``` y el chat le pone botón Copiar. Lo que hay que revisar
   (sin porcentajes, no se pudieron calcular, repetidas) también va ya escrito: el modelo no agrega nada suyo.
   Antes pregunta si lo quiere con prompt (`con_prompt`: arriba del listado va `PROMPT_REVISION`, qué revisar y cómo leer el formato).
   El prompt le pide a la otra IA un bloque que empieza con `CORRECCIONES_SECTORES` y trae sólo las empresas que cambian; el
