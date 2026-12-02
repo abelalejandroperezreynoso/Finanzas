@@ -322,6 +322,21 @@
         .chat-asistente .chat-bloque-copiar svg { width: 23px; height: 23px; }
         .chat-asistente pre { margin: 0; padding: 12px 16px 14px; font: 13px/1.55 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #141413; }
         .chat-memoria { align-self: flex-start; color: #8a8880; font-size: 13px; line-height: 1.4; display: flex; gap: 6px; align-items: flex-start; }
+        /* Lo que escribe el asistente se puede seleccionar y copiar, como en cualquier chat */
+        #chatMensajes .chat-asistente, #chatMensajes .chat-asistente *, #chatMensajes .chat-bloque pre { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+        /* Los mensajes propios: mantener presionado abre el menú con Copiar (sin el menú del sistema) */
+        #chatMensajes .chat-usuario { -webkit-touch-callout: none; transition: transform 0.18s ease; }
+        #chatMensajes .chat-usuario.presionado { transform: scale(0.97); }
+        .chat-menu-mensaje-fondo { position: fixed; inset: 0; z-index: 2600; background: rgba(20, 20, 19, 0.18);
+            -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: chatFondoAbre 0.18s ease-out; }
+        @keyframes chatFondoAbre { from { opacity: 0; } to { opacity: 1; } }
+        .chat-menu-mensaje-fondo .cmm-burbuja { position: fixed; margin: 0; box-sizing: border-box; box-shadow: 0 8px 30px rgba(20, 20, 19, 0.16); }
+        .chat-menu-mensaje-fondo .cmm-menu svg { width: 21px; height: 21px; flex: none; }
+        .chat-menu-mensaje-fondo .cmm-menu { position: fixed; min-width: 200px; background: rgba(250, 249, 245, 0.97); border-radius: 14px;
+            border: 0.5px solid #e4e1d8; box-shadow: 0 10px 34px rgba(20, 20, 19, 0.18); overflow: hidden; transform-origin: top right; animation: chatMenuAbre 0.16s ease-out; }
+        .chat-menu-mensaje-fondo .cmm-menu button { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 14px 18px;
+            background: transparent; color: #141413; border: none; border-radius: 0; font-size: 17px; font-weight: 400; text-align: left; }
+        .chat-menu-mensaje-fondo .cmm-menu button:active { background: rgba(20, 20, 19, 0.06); }
         .chat-asistente { align-self: stretch; color: #141413; font-size: 16px; line-height: 1.65; word-wrap: break-word; }
         .chat-asistente ul { margin: 6px 0; padding-left: 22px; }
         .chat-asistente li { margin-bottom: 4px; }
@@ -20241,7 +20256,7 @@
                                     if (m.rol === 'usuario') {
                                         const adj = (m.adjuntos || []).length ? `<div class="chat-usuario-adjuntos">${m.adjuntos.map(a => miniaturaAdjuntoHtml(a)).join('')}</div>` : '';
                                         const origen = m.origen ? `<div class="chat-origen"><b>${escaparHtml(m.origen.etiqueta)}</b> · ${escaparHtml(m.origen.texto)}</div>` : '';
-                                        return origen + adj + (m.texto ? `<div class="chat-usuario">${escaparHtml(m.texto)}</div>` : '');
+                                        return origen + adj + (m.texto ? `<div class="chat-usuario" data-i="${i}">${escaparHtml(m.texto)}</div>` : '');
                                     }
                                     if (m.rol === 'asistente') return `<div class="chat-asistente">${textoChatHtml(m.texto)}</div>`;
                                     if (m.rol === 'memoria') return `<div class="chat-memoria"><span>🧠</span><span>${escaparHtml(m.texto)}</span></div>`;
@@ -21817,6 +21832,109 @@
                                 clearTimeout(boton.t);
                                 boton.t = setTimeout(() => { boton.innerHTML = iconoCopiar(); boton.setAttribute('aria-label', 'Copiar'); }, 1600);
                             }
+
+                            // Copia un texto y avisa arriba con la pastilla del chat
+                            async function copiarTextoChat(texto, mensaje) {
+                                let ok = false;
+                                try {
+                                    await navigator.clipboard.writeText(texto);
+                                    ok = true;
+                                } catch (e) {
+                                    const area = document.createElement('textarea');
+                                    area.value = texto;
+                                    area.setAttribute('readonly', '');
+                                    area.style.cssText = 'position:fixed; top:0; left:0; opacity:0;';
+                                    document.body.appendChild(area);
+                                    area.select();
+                                    area.setSelectionRange(0, texto.length);
+                                    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+                                    area.remove();
+                                }
+                                const aviso = document.getElementById('chatAvisoCopiado');
+                                if (!aviso) return;
+                                aviso.textContent = ok ? mensaje : 'No se pudo copiar';
+                                aviso.classList.add('visible');
+                                clearTimeout(copiarConversacionAsistente.t);
+                                copiarConversacionAsistente.t = setTimeout(() => aviso.classList.remove('visible'), 1600);
+                            }
+
+                            // Mantener presionado un mensaje propio: se levanta la burbuja y sale un menú con Copiar,
+                            // como en iOS. Un toque fuera lo cierra.
+                            function abrirMenuMensajeChat(burbuja) {
+                                const m = chatUi[Number(burbuja.dataset.i)];
+                                if (!m || !m.texto) return;
+                                cerrarMenuMensajeChat();
+                                const r = burbuja.getBoundingClientRect();
+                                const fondo = document.createElement('div');
+                                fondo.className = 'chat-menu-mensaje-fondo';
+                                fondo.id = 'chatMenuMensaje';
+                                const copia = burbuja.cloneNode(true);
+                                copia.classList.remove('presionado');
+                                copia.classList.add('cmm-burbuja');
+                                copia.removeAttribute('data-i');
+                                copia.style.cssText = `top:${r.top}px; left:${r.left}px; width:${r.width}px; max-width:none;`;
+                                const menu = document.createElement('div');
+                                menu.className = 'cmm-menu';
+                                menu.innerHTML = `<button type="button">${iconoCopiar()}<span>Copiar</span></button>`;
+                                fondo.appendChild(copia);
+                                fondo.appendChild(menu);
+                                document.body.appendChild(fondo);
+                                // Debajo de la burbuja; si no cabe, arriba. Alineado a la derecha, como la burbuja
+                                const alto = menu.offsetHeight, margen = 10;
+                                const abajo = r.bottom + margen + alto < window.innerHeight - 20;
+                                menu.style.top = (abajo ? r.bottom + margen : Math.max(20, r.top - margen - alto)) + 'px';
+                                menu.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+                                menu.querySelector('button').addEventListener('click', e => {
+                                    e.stopPropagation();
+                                    cerrarMenuMensajeChat();
+                                    copiarTextoChat(m.texto, 'Mensaje copiado');
+                                });
+                                fondo.addEventListener('click', cerrarMenuMensajeChat);
+                            }
+                            function cerrarMenuMensajeChat() {
+                                const fondo = document.getElementById('chatMenuMensaje');
+                                if (fondo) fondo.remove();
+                            }
+                            (function conectarPresionarMensajeChat() {
+                                const caja = document.getElementById('chatMensajes');
+                                if (!caja) return;
+                                let reloj = null, burbuja = null, x0 = 0, y0 = 0;
+                                const soltar = () => {
+                                    clearTimeout(reloj);
+                                    reloj = null;
+                                    if (burbuja) burbuja.classList.remove('presionado');
+                                    burbuja = null;
+                                };
+                                caja.addEventListener('touchstart', e => {
+                                    const b = e.target.closest && e.target.closest('.chat-usuario[data-i]');
+                                    if (!b || e.touches.length > 1) return;
+                                    soltar();
+                                    burbuja = b;
+                                    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+                                    b.classList.add('presionado');
+                                    reloj = setTimeout(() => {
+                                        const elegida = burbuja;
+                                        soltar();
+                                        if (elegida) abrirMenuMensajeChat(elegida);
+                                    }, 450);
+                                }, { passive: true });
+                                // Si el dedo se mueve (está desplazando la conversación), no es mantener presionado
+                                caja.addEventListener('touchmove', e => {
+                                    if (!reloj) return;
+                                    const t = e.touches[0];
+                                    if (Math.abs(t.clientX - x0) > 10 || Math.abs(t.clientY - y0) > 10) soltar();
+                                }, { passive: true });
+                                caja.addEventListener('touchend', soltar);
+                                caja.addEventListener('touchcancel', soltar);
+                                // En computadora, el clic derecho hace lo mismo
+                                caja.addEventListener('contextmenu', e => {
+                                    const b = e.target.closest && e.target.closest('.chat-usuario[data-i]');
+                                    if (!b) return;
+                                    e.preventDefault();
+                                    soltar();
+                                    abrirMenuMensajeChat(b);
+                                });
+                            })();
 
                             async function copiarConversacionAsistente() {
                                 cerrarMenuChat();
