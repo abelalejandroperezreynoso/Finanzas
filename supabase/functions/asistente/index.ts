@@ -23,6 +23,7 @@ import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe
 import { GICS, SUBINDUSTRIAS_GICS, sectorDeSubindustria } from "./gics.ts";
 import { type EmpresaDia, type Cotizacion, movimientoDelDia } from "./hoy.ts";
 import { dcfPropio, graham, positivo, resumenValores, SUPUESTOS_DCF, textoValorJusto, type Valor } from "./valor.ts";
+import { periodos, serieRegistros, type FilaSerie, type Por, type Valor as ValorSerie } from "./grafica.ts";
 
 // Haiku 4.5 ya no se usa: si el secreto todavía lo nombra, se toma Haiku 5.5
 const MODELO_SECRETO = Deno.env.get("MODELO_IA");
@@ -417,14 +418,29 @@ const HERRAMIENTAS: Json[] = [
       "herramientas en este turno (resumen_inversiones, resumen_por_categoria, flujo_mensual...): consúltalos antes y no inventes ni estimes ninguno. " +
       "tipo: \"dona\" para partes de un todo (una serie, valores positivos; p. ej. peso_pct de cada empresa), \"barras\" para comparar cosas (barras horizontales, " +
       "acepta negativos, hasta 2 series; p. ej. plusvalía por empresa), \"lineas\" para cómo cambia algo en el tiempo (etiquetas en orden, hasta 4 series). " +
-      "Con muchas partes, ordénalas de mayor a menor y junta las chicas en \"Otras\".",
+      "Con muchas partes, ordénalas de mayor a menor y junta las chicas en \"Otras\". Para registros en el tiempo usa de_registros (la serie sale de la base, ya contada); " +
+      "si pide todos los datos, dáselos todos en una gráfica (líneas por día hasta 400 días; más, por semana) y no le preguntes cómo partirla.",
     input_schema: {
       type: "object",
       properties: {
         titulo: { type: "string", description: "Título corto, por ejemplo \"Peso de cada empresa\"" },
         tipo: { type: "string", enum: ["dona", "barras", "lineas"] },
         formato: { type: "string", enum: ["mxn", "usd", "pct", "numero"], description: "Cómo se leen los valores: pesos, dólares, porcentaje o número" },
-        etiquetas: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 40, description: "Nombre de cada barra, rebanada o punto (en líneas, los periodos en orden)" },
+        etiquetas: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 400, description: "Nombre de cada barra, rebanada o punto (en líneas, los periodos en orden). Hasta 40 en dona y barras y 400 en líneas. Se omite con de_registros" },
+        de_registros: {
+          type: "object",
+          description: "Para graficar sus registros en el tiempo (gasto por día o mes, registros de un síntoma, su intensidad, horas de sueño): la función calcula la serie de la base, " +
+            "sin límite de movimientos. Úsalo siempre en vez de contar o sumar tú; entonces no mandes etiquetas ni series. Un año por día cabe en una sola gráfica de líneas: no la partas en varias.",
+          properties: {
+            categoria_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "Una serie por categoría" },
+            desde: { type: "string", description: "AAAA-MM-DD; para \"todos los datos\", el día del primer registro" },
+            hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
+            por: { type: "string", enum: ["dia", "semana", "mes"] },
+            valor: { type: "string", enum: ["registros", "monto", "cantidad"], description: "registros = cuántos hubo; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
+          },
+          required: ["categoria_ids", "desde", "por", "valor"],
+          additionalProperties: false,
+        },
         series: {
           type: "array", minItems: 1, maxItems: 4,
           items: {
@@ -439,7 +455,7 @@ const HERRAMIENTAS: Json[] = [
         },
         nota: { type: "string", description: "Una línea opcional abajo de la gráfica (de dónde salen los datos o qué fecha son)" },
       },
-      required: ["titulo", "tipo", "formato", "etiquetas", "series"],
+      required: ["titulo", "tipo", "formato"],
       additionalProperties: false,
     },
   },
@@ -2065,14 +2081,44 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
     case "mostrar_grafica": {
       const tipo = ["dona", "barras", "lineas"].includes(String(entrada.tipo)) ? String(entrada.tipo) : "barras";
       const formato = ["mxn", "usd", "pct", "numero"].includes(String(entrada.formato)) ? String(entrada.formato) : "numero";
-      const etiquetas = (Array.isArray(entrada.etiquetas) ? entrada.etiquetas : []).map((e: unknown) => String(e ?? "").slice(0, 40)).slice(0, 40);
       const maxSeries = tipo === "dona" ? 1 : tipo === "barras" ? 2 : 4;
-      const crudas = (Array.isArray(entrada.series) ? entrada.series : []).slice(0, maxSeries);
-      if (!etiquetas.length || !crudas.length) return { texto: "Faltan las etiquetas o los valores de la gráfica.", error: true };
-      const series = crudas.map((s: Json) => ({ nombre: String(s?.nombre ?? "").slice(0, 40), valores: (Array.isArray(s?.valores) ? s.valores : []).map(Number) }));
-      const mal = series.find((s: Json) => s.valores.length !== etiquetas.length || s.valores.some((v: number) => !Number.isFinite(v)));
-      if (mal) return { texto: `La serie "${mal.nombre}" debe traer un número por etiqueta (${etiquetas.length}).`, error: true };
-      if (tipo === "dona" && series[0].valores.some((v: number) => v < 0)) return { texto: "Una dona sólo lleva valores positivos: usa barras para lo que tiene negativos.", error: true };
+      const maxPuntos = tipo === "lineas" ? 400 : 40;
+      let etiquetas: string[], series: { nombre: string; valores: (number | null)[] }[];
+      const dr = entrada.de_registros;
+      if (dr && typeof dr === "object") {
+        const hoyG = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+        const esFecha = (f: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(f ?? ""));
+        if (!esFecha(dr.desde)) return { texto: "de_registros.desde va como AAAA-MM-DD.", error: true };
+        const desde = String(dr.desde), hasta = esFecha(dr.hasta) ? String(dr.hasta) : hoyG;
+        const por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "dia") as Por;
+        const valor = (["registros", "monto", "cantidad"].includes(String(dr.valor)) ? String(dr.valor) : "registros") as ValorSerie;
+        const cats = (Array.isArray(dr.categoria_ids) ? dr.categoria_ids : []).map(String).slice(0, maxSeries)
+          .map((id: string) => catalogo.categorias.find((c: Json) => String(c.id) === id)).filter(Boolean);
+        if (!cats.length) return { texto: "No encontré esas categorías.", error: true };
+        const n = periodos(desde, hasta, por).length;
+        if (n > maxPuntos) return { texto: `Son ${n} puntos y ${tipo === "lineas" ? "una gráfica de líneas" : "esta gráfica"} admite ${maxPuntos}: ${tipo === "lineas" ? "agrúpalo por semana o por mes" : "usa líneas o agrúpalo por semana o por mes"}, sin preguntarle.`, error: true };
+        const filas: FilaSerie[] = [];
+        for (let desdeFila = 0; desdeFila < 20000; desdeFila += 1000) {
+          const { data, error } = await sb.from("registros").select("fecha, monto, cantidad, categoria_id")
+            .in("categoria_id", cats.map((c: Json) => c.id)).gte("fecha", inicioDeDia(desde, zona)).lte("fecha", finDeDia(hasta, zona))
+            .order("fecha", { ascending: true }).range(desdeFila, desdeFila + 999);
+          if (error) return { texto: `Error: ${error.message}`, error: true };
+          (data ?? []).forEach((r: Json) => filas.push({ dia: fechaLocal(r.fecha, zona).slice(0, 10), monto: Number(r.monto) || 0, cantidad: r.cantidad == null ? null : Number(r.cantidad), categoria_id: String(r.categoria_id) }));
+          if ((data ?? []).length < 1000) break;
+        }
+        const calculada = serieRegistros(filas, cats.map((c: Json) => ({ id: String(c.id), nombre: String(c.nombre), tipo: c.tipo, medida_salud: c.medida_salud })), desde, hasta, por, valor);
+        etiquetas = calculada.etiquetas;
+        series = calculada.series;
+      } else {
+        etiquetas = (Array.isArray(entrada.etiquetas) ? entrada.etiquetas : []).map((e: unknown) => String(e ?? "").slice(0, 40));
+        if (etiquetas.length > maxPuntos) return { texto: `Esta gráfica admite ${maxPuntos} puntos: ${tipo === "lineas" ? "agrúpalos" : "junta los chicos en \"Otras\" o usa líneas"}.`, error: true };
+        const crudas = (Array.isArray(entrada.series) ? entrada.series : []).slice(0, maxSeries);
+        if (!etiquetas.length || !crudas.length) return { texto: "Faltan las etiquetas o los valores de la gráfica.", error: true };
+        series = crudas.map((s: Json) => ({ nombre: String(s?.nombre ?? "").slice(0, 40), valores: (Array.isArray(s?.valores) ? s.valores : []).map(Number) }));
+        const mal = series.find((s) => s.valores.length !== etiquetas.length || s.valores.some((v) => !Number.isFinite(v)));
+        if (mal) return { texto: `La serie "${mal.nombre}" debe traer un número por etiqueta (${etiquetas.length}).`, error: true };
+      }
+      if (tipo === "dona" && series[0].valores.some((v) => (v ?? 0) < 0)) return { texto: "Una dona sólo lleva valores positivos: usa barras para lo que tiene negativos.", error: true };
       if (!zona.conGraficas) return { texto: "Esta versión de la app no dibuja gráficas: da los números en una lista corta y dile que actualice la app para verlas." };
       const nota = String(entrada.nota ?? "").trim().slice(0, 160);
       listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
