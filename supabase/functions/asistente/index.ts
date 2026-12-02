@@ -423,7 +423,7 @@ const HERRAMIENTAS: Json[] = [
     input_schema: {
       type: "object",
       properties: {
-        titulo: { type: "string", description: "Título corto que diga justo lo que se cuenta, por ejemplo \"Peso de cada empresa\" o, con de_registros, \"Registros por semana\" (valor registros) o \"Días con registro por semana\" (valor dias)" },
+        titulo: { type: "string", description: "Título corto que diga justo lo que se muestra, por ejemplo \"Peso de cada empresa\". Con de_registros lo pone la función (los nombres de lo que se compara)" },
         tipo: { type: "string", enum: ["dona", "barras", "lineas"] },
         formato: { type: "string", enum: ["mxn", "usd", "pct", "numero"], description: "Cómo se leen los valores: pesos, dólares, porcentaje o número" },
         etiquetas: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 400, description: "Nombre de cada barra, rebanada o punto (en líneas, los periodos en orden). Hasta 40 en dona y barras y 400 en líneas. Se omite con de_registros" },
@@ -453,7 +453,7 @@ const HERRAMIENTAS: Json[] = [
             additionalProperties: false,
           },
         },
-        nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica. Con de_registros no pongas qué se cuenta ni el periodo: eso ya sale abajo del título. No repitas lo que dices en el texto" },
+        nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica. Con de_registros no se usa: el título y el subtítulo los pone la función. No repitas lo que dices en el texto" },
       },
       required: ["titulo", "tipo", "formato"],
       additionalProperties: false,
@@ -2157,10 +2157,10 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         const frase = corte.lastIndexOf(". ");
         nota = frase > 60 ? corte.slice(0, frase + 1) : `${corte.slice(0, corte.lastIndexOf(" "))}…`;
       }
-      // Si el título sólo repite el subtítulo ("Días con registro por semana"), el título pasa a ser lo que se compara
-      const sinAcentos = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-      let titulo = String(entrada.titulo ?? "Gráfica").slice(0, 80);
-      if (subtitulo && sinAcentos(subtitulo).includes(sinAcentos(titulo))) titulo = series.map((x) => x.nombre).join(" vs ").slice(0, 80);
+      // Con de_registros el subtítulo ya dice qué se cuenta y de cuándo: el título es lo que se compara ("Migraña vs OC")
+      // y no lleva nota (el modelo la usaba para repetir lo mismo que el subtítulo y el texto)
+      const titulo = subtitulo ? series.map((x) => x.nombre).join(" vs ").slice(0, 80) : String(entrada.titulo ?? "Gráfica").slice(0, 80);
+      if (subtitulo) nota = "";
       listas.push({ grafica: { titulo, ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
       return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." + avisoGrafica };
     }
