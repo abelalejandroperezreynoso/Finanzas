@@ -433,10 +433,10 @@ const HERRAMIENTAS: Json[] = [
             "sin límite de movimientos. Úsalo siempre en vez de contar o sumar tú; entonces no mandes etiquetas ni series. Un año por día cabe en una sola gráfica de líneas: no la partas en varias.",
           properties: {
             categoria_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "Una serie por categoría" },
-            desde: { type: "string", description: "AAAA-MM-DD; para \"todos los datos\", el día del primer registro" },
+            desde: { type: "string", description: "AAAA-MM-DD; para \"todos los datos\", el día del primer registro. Si no dice periodo, hace 3 meses (por semana)" },
             hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
             por: { type: "string", enum: ["dia", "semana", "mes"] },
-            valor: { type: "string", enum: ["registros", "dias", "monto", "cantidad"], description: "registros = cuántos hubo (dos el mismo día cuentan 2); dias = días con al menos un registro; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
+            valor: { type: "string", enum: ["registros", "dias", "monto", "cantidad"], description: "Si no dice qué medir en Salud, usa dias. registros = cuántos hubo (dos el mismo día cuentan 2); dias = días con al menos un registro; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
           },
           required: ["categoria_ids", "desde", "por", "valor"],
           additionalProperties: false,
@@ -453,7 +453,7 @@ const HERRAMIENTAS: Json[] = [
             additionalProperties: false,
           },
         },
-        nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica, como el periodo. No repitas lo que dices en el texto" },
+        nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica. Con de_registros no pongas qué se cuenta ni el periodo: eso ya sale abajo del título. No repitas lo que dices en el texto" },
       },
       required: ["titulo", "tipo", "formato"],
       additionalProperties: false,
@@ -2084,6 +2084,8 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const maxSeries = tipo === "dona" ? 1 : tipo === "barras" ? 2 : 4;
       const maxPuntos = tipo === "lineas" ? 400 : 40;
       let etiquetas: string[], series: { nombre: string; valores: (number | null)[] }[];
+      // Con de_registros, la línea de abajo del título la escribe la función: qué se cuenta y de cuándo a cuándo
+      let subtitulo = "";
       const dr = entrada.de_registros;
       if (dr && typeof dr === "object") {
         const hoyG = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
@@ -2109,6 +2111,14 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         const calculada = serieRegistros(filas, cats.map((c: Json) => ({ id: String(c.id), nombre: String(c.nombre), tipo: c.tipo, medida_salud: c.medida_salud })), desde, hasta, por, valor);
         etiquetas = calculada.etiquetas;
         series = calculada.series;
+        const medidas = [...new Set(cats.map((c: Json) => String(c.medida_salud ?? "")))];
+        const QUE_CANTIDAD: Record<string, string> = { intensidad: "Intensidad promedio", veces: "Veces", horas: "Horas promedio", valor: "Promedio" };
+        const que = valor === "registros" ? "Registros" : valor === "dias" ? "Días con registro" : valor === "monto" ? "Pesos"
+          : medidas.length === 1 && QUE_CANTIDAD[medidas[0]] ? QUE_CANTIDAD[medidas[0]] : "Cantidad";
+        const MESES_G = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+        const corta = (f: string, conAnio: boolean) => `${Number(f.slice(8, 10))} ${MESES_G[Number(f.slice(5, 7)) - 1]}${conAnio ? ` ${f.slice(0, 4)}` : ""}`;
+        const mismoAnio = desde.slice(0, 4) === hasta.slice(0, 4);
+        subtitulo = `${que} por ${por === "dia" ? "día" : por} · ${corta(desde, !mismoAnio)} – ${corta(hasta, true)}`;
       } else {
         etiquetas = (Array.isArray(entrada.etiquetas) ? entrada.etiquetas : []).map((e: unknown) => String(e ?? "").slice(0, 40));
         if (etiquetas.length > maxPuntos) return { texto: `Esta gráfica admite ${maxPuntos} puntos: ${tipo === "lineas" ? "agrúpalos" : "junta los chicos en \"Otras\" o usa líneas"}.`, error: true };
@@ -2127,7 +2137,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         const frase = corte.lastIndexOf(". ");
         nota = frase > 60 ? corte.slice(0, frase + 1) : `${corte.slice(0, corte.lastIndexOf(" "))}…`;
       }
-      listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
+      listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
       return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." };
     }
     case "mercado_acciones": {
@@ -4653,7 +4663,7 @@ const SISTEMA_CHAT = (hoy: string, usd: number | null) => `Eres el asistente de 
 Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCercano(hoy)}.
 
 # Cómo respondes
-- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas.
+- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas. Después de la gráfica no ofrezcas otras versiones en el texto ("dímelo", "si quieres…"): si vale la pena otra medida u otro periodo, ofrécelo con preguntar_al_usuario.
 - Fechas como se dicen, contando desde hoy: hoy, ayer, antier, mañana, "el sábado" (en los últimos o próximos 6 días), "el lunes pasado", "la semana pasada", "este mes", "el mes pasado", "el 28 del mes pasado". La fecha completa sólo si es de hace más de dos meses o si la pide.
 - No le repitas las descripciones de sus cuentas o categorías: son contexto para ti y ya sabe qué son.
 - La descripción de una categoría o cuenta dice qué es y qué entra ("Suscripciones de streaming: Netflix, HBO, Apple TV"). Se guarda fija y nadie la actualiza, así que nunca lleva datos que cambian con el tiempo: últimos cargos, montos o rangos recientes, cuánto lleva pagado, la prioridad (tiene su propio campo); esas cifras las sacas de los movimientos. Sí conserva los datos fijos que dio el usuario y le sirven: condiciones de un plan o crédito (mensualidad, plazo, desde cuándo), para qué es, su meta. Al corregir una descripción quita sólo lo que cambia y deja lo demás tal cual.
