@@ -419,7 +419,7 @@ const HERRAMIENTAS: Json[] = [
       "tipo: \"dona\" para partes de un todo (una serie, valores positivos; p. ej. peso_pct de cada empresa), \"barras\" para comparar cosas (barras horizontales, " +
       "acepta negativos, hasta 2 series; p. ej. plusvalía por empresa), \"lineas\" para cómo cambia algo en el tiempo (etiquetas en orden, hasta 4 series). " +
       "Con muchas partes, ordénalas de mayor a menor y junta las chicas en \"Otras\". Para registros en el tiempo usa de_registros (la serie sale de la base, ya contada); " +
-      "si pide todos los datos, usa desde \"inicio\" y dáselos todos en una gráfica (líneas por día hasta 400 días; más, por semana) y no le preguntes cómo partirla.",
+      "sin periodo pedido, la gráfica va desde su primer registro: dáselos todos en una gráfica (líneas por día hasta 400 días; más, por semana) y no le preguntes cómo partirla.",
     input_schema: {
       type: "object",
       properties: {
@@ -433,12 +433,12 @@ const HERRAMIENTAS: Json[] = [
             "sin límite de movimientos. Úsalo siempre en vez de contar o sumar tú; entonces no mandes etiquetas ni series. Un año por día cabe en una sola gráfica de líneas: no la partas en varias.",
           properties: {
             categoria_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "Una serie por categoría" },
-            desde: { type: "string", description: "AAAA-MM-DD, o \"inicio\" para todos los datos (la función busca el primer registro de esas categorías; no lo averigües tú). Si no dice periodo, hace 3 meses (por semana)" },
+            desde: { type: "string", description: "AAAA-MM-DD, sólo si pide un periodo (\"desde junio\", \"este mes\"). Si no lo pide, omítelo: la gráfica va desde su primer registro (la función lo busca)" },
             hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
-            por: { type: "string", enum: ["dia", "semana", "mes"] },
+            por: { type: "string", enum: ["dia", "semana", "mes"], description: "Opcional; por omisión, por semana. Si no caben, la función agrupa sola por semana o mes" },
             valor: { type: "string", enum: ["registros", "dias", "monto", "cantidad"], description: "Si no dice qué medir en Salud, usa dias. registros = cuántos hubo (dos el mismo día cuentan 2); dias = días con al menos un registro; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
           },
-          required: ["categoria_ids", "desde", "por", "valor"],
+          required: ["categoria_ids", "valor"],
           additionalProperties: false,
         },
         series: {
@@ -2091,10 +2091,11 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       if (dr && typeof dr === "object") {
         const hoyG = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
         const esFecha = (f: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(f ?? ""));
-        const desdeInicio = String(dr.desde ?? "").trim().toLowerCase() === "inicio";
+        // Sin periodo (o con "inicio"): todos sus datos, desde el primer registro
+        const desdeInicio = !String(dr.desde ?? "").trim() || String(dr.desde).trim().toLowerCase() === "inicio";
         if (!desdeInicio && !esFecha(dr.desde)) return { texto: "de_registros.desde va como AAAA-MM-DD o \"inicio\".", error: true };
         const hasta = esFecha(dr.hasta) ? String(dr.hasta) : hoyG;
-        let por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "dia") as Por;
+        let por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "semana") as Por;
         const porPedido = por;
         const valor = (["registros", "dias", "monto", "cantidad"].includes(String(dr.valor)) ? String(dr.valor) : "registros") as ValorSerie;
         const cats = (Array.isArray(dr.categoria_ids) ? dr.categoria_ids : []).map(String).slice(0, maxSeries)
