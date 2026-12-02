@@ -19838,7 +19838,9 @@
                                     if (max === min) { max += 1; min = min > 0 && min < 1 ? 0 : min - 1; }
                                     // Marcas redondas en el eje (1, 2, 5 por potencia de 10)
                                     const crudo = (max - min) / 3, pot = Math.pow(10, Math.floor(Math.log10(crudo)));
-                                    const paso = [1, 2, 2.5, 5, 10].map(f => f * pot).find(f => f >= crudo);
+                                    // Si todos los valores son enteros (conteos), las marcas también: nada de 2.5 registros
+                                    const enteros = todos.every(v => Number.isInteger(v));
+                                    const paso = [1, 2, 2.5, 5, 10].map(f => f * pot).filter(f => !enteros || Number.isInteger(f)).find(f => f >= crudo) || Math.max(1, Math.ceil(crudo));
                                     min = Math.floor(min / paso) * paso; max = Math.ceil(max / paso) * paso;
                                     const marcas = [];
                                     for (let v = min; v <= max + paso / 2; v += paso) marcas.push(Math.round(v / paso) * paso);

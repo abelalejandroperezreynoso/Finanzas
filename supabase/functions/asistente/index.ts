@@ -423,7 +423,7 @@ const HERRAMIENTAS: Json[] = [
     input_schema: {
       type: "object",
       properties: {
-        titulo: { type: "string", description: "Título corto, por ejemplo \"Peso de cada empresa\"" },
+        titulo: { type: "string", description: "Título corto que diga justo lo que se cuenta, por ejemplo \"Peso de cada empresa\" o, con de_registros, \"Registros por semana\" (valor registros) o \"Días con registro por semana\" (valor dias)" },
         tipo: { type: "string", enum: ["dona", "barras", "lineas"] },
         formato: { type: "string", enum: ["mxn", "usd", "pct", "numero"], description: "Cómo se leen los valores: pesos, dólares, porcentaje o número" },
         etiquetas: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 400, description: "Nombre de cada barra, rebanada o punto (en líneas, los periodos en orden). Hasta 40 en dona y barras y 400 en líneas. Se omite con de_registros" },
@@ -436,7 +436,7 @@ const HERRAMIENTAS: Json[] = [
             desde: { type: "string", description: "AAAA-MM-DD; para \"todos los datos\", el día del primer registro" },
             hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
             por: { type: "string", enum: ["dia", "semana", "mes"] },
-            valor: { type: "string", enum: ["registros", "monto", "cantidad"], description: "registros = cuántos hubo; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
+            valor: { type: "string", enum: ["registros", "dias", "monto", "cantidad"], description: "registros = cuántos hubo (dos el mismo día cuentan 2); dias = días con al menos un registro; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
           },
           required: ["categoria_ids", "desde", "por", "valor"],
           additionalProperties: false,
@@ -453,7 +453,7 @@ const HERRAMIENTAS: Json[] = [
             additionalProperties: false,
           },
         },
-        nota: { type: "string", description: "Una línea opcional abajo de la gráfica (de dónde salen los datos o qué fecha son)" },
+        nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica, como el periodo. No repitas lo que dices en el texto" },
       },
       required: ["titulo", "tipo", "formato"],
       additionalProperties: false,
@@ -2091,7 +2091,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         if (!esFecha(dr.desde)) return { texto: "de_registros.desde va como AAAA-MM-DD.", error: true };
         const desde = String(dr.desde), hasta = esFecha(dr.hasta) ? String(dr.hasta) : hoyG;
         const por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "dia") as Por;
-        const valor = (["registros", "monto", "cantidad"].includes(String(dr.valor)) ? String(dr.valor) : "registros") as ValorSerie;
+        const valor = (["registros", "dias", "monto", "cantidad"].includes(String(dr.valor)) ? String(dr.valor) : "registros") as ValorSerie;
         const cats = (Array.isArray(dr.categoria_ids) ? dr.categoria_ids : []).map(String).slice(0, maxSeries)
           .map((id: string) => catalogo.categorias.find((c: Json) => String(c.id) === id)).filter(Boolean);
         if (!cats.length) return { texto: "No encontré esas categorías.", error: true };
@@ -2120,9 +2120,15 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       }
       if (tipo === "dona" && series[0].valores.some((v) => (v ?? 0) < 0)) return { texto: "Una dona sólo lleva valores positivos: usa barras para lo que tiene negativos.", error: true };
       if (!zona.conGraficas) return { texto: "Esta versión de la app no dibuja gráficas: da los números en una lista corta y dile que actualice la app para verlas." };
-      const nota = String(entrada.nota ?? "").trim().slice(0, 160);
+      // Una nota larga se corta en la última frase o palabra completa, nunca a media palabra
+      let nota = String(entrada.nota ?? "").trim();
+      if (nota.length > 160) {
+        const corte = nota.slice(0, 160);
+        const frase = corte.lastIndexOf(". ");
+        nota = frase > 60 ? corte.slice(0, frase + 1) : `${corte.slice(0, corte.lastIndexOf(" "))}…`;
+      }
       listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
-      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números en el texto: si acaso, una o dos frases con lo más importante." };
+      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante." };
     }
     case "mercado_acciones": {
       // Datos de Finnhub (el plan gratuito: cotización, métricas, analistas, reportes y noticias). Sin esto

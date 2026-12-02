@@ -4,7 +4,7 @@
 export type FilaSerie = { dia: string; monto: number; cantidad: number | null; categoria_id: string };
 export type CategoriaSerie = { id: string; nombre: string; tipo?: string | null; medida_salud?: string | null };
 export type Por = "dia" | "semana" | "mes";
-export type Valor = "registros" | "monto" | "cantidad";
+export type Valor = "registros" | "dias" | "monto" | "cantidad";
 
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const DIA_MS = 86_400_000;
@@ -50,11 +50,15 @@ export function serieRegistros(filas: FilaSerie[], categorias: CategoriaSerie[],
   const series = categorias.map((c) => {
     const suma = new Array(lista.length).fill(0);
     const cuantos = new Array(lista.length).fill(0);
+    const diasVistos = new Set<string>();
     filas.forEach((f) => {
       if (f.categoria_id !== c.id || f.dia < desde || f.dia > hasta) return;
       const i = indice.get(periodo(f.dia, por));
       if (i === undefined) return;
       if (valor === "registros") suma[i] += 1;
+      else if (valor === "dias") {
+        if (!diasVistos.has(f.dia)) { diasVistos.add(f.dia); suma[i] += 1; }
+      }
       else if (valor === "monto") suma[i] += Math.abs(Number(f.monto) || 0);
       else {
         const n = Number(f.cantidad);
@@ -68,5 +72,6 @@ export function serieRegistros(filas: FilaSerie[], categorias: CategoriaSerie[],
     const valores = suma.map((s, i) => promedio ? (cuantos[i] ? Math.round((s / cuantos[i]) * 100) / 100 : null) : Math.round(s * 100) / 100);
     return { nombre: c.nombre, valores };
   });
-  return { etiquetas: lista.map((p) => etiquetaPeriodo(p, por, variosAnios)), series };
+  // La primera semana o mes se nombra desde el día que se pidió (no "31 ago" si se pidió desde el 1 de septiembre)
+  return { etiquetas: lista.map((p, i) => etiquetaPeriodo(i === 0 && por !== "mes" && p < desde ? desde : p, por, variosAnios)), series };
 }

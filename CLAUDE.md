@@ -28,7 +28,8 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   hábitos para registrar según la enfermedad y busca relaciones entre hábitos y enfermedades.
   `mostrar_grafica` dibuja en el chat una gráfica (dona, barras horizontales o líneas) con los números que ya trajeron
   otras herramientas; la app la pinta en SVG (`graficaChatHtml`), porque el chat se vuelve a pintar entero. Para registros
-  en el tiempo, `de_registros` calcula la serie de la base (cálculo puro en `grafica.ts`: por día, semana o mes; registros,
+  en el tiempo, `de_registros` calcula la serie de la base (cálculo puro en `grafica.ts`: por día, semana o mes;
+  registros, días con registro,
   pesos o la cantidad de Salud) y el modelo no cuenta nada. Líneas hasta 400 puntos; dona y barras hasta 40.
   Para inversiones, `mercado_acciones` trae datos del día de Finnhub (precio, rendimientos, P/E,
   analistas, titulares) y `programar_recordatorio` propone un aviso a una hora (`recordatorios_ia`).
