@@ -419,7 +419,7 @@ const HERRAMIENTAS: Json[] = [
       "tipo: \"dona\" para partes de un todo (una serie, valores positivos; p. ej. peso_pct de cada empresa), \"barras\" para comparar cosas (barras horizontales, " +
       "acepta negativos, hasta 2 series; p. ej. plusvalía por empresa), \"lineas\" para cómo cambia algo en el tiempo (etiquetas en orden, hasta 4 series). " +
       "Con muchas partes, ordénalas de mayor a menor y junta las chicas en \"Otras\". Para registros en el tiempo usa de_registros (la serie sale de la base, ya contada); " +
-      "si pide todos los datos, dáselos todos en una gráfica (líneas por día hasta 400 días; más, por semana) y no le preguntes cómo partirla.",
+      "si pide todos los datos, usa desde \"inicio\" y dáselos todos en una gráfica (líneas por día hasta 400 días; más, por semana) y no le preguntes cómo partirla.",
     input_schema: {
       type: "object",
       properties: {
@@ -433,7 +433,7 @@ const HERRAMIENTAS: Json[] = [
             "sin límite de movimientos. Úsalo siempre en vez de contar o sumar tú; entonces no mandes etiquetas ni series. Un año por día cabe en una sola gráfica de líneas: no la partas en varias.",
           properties: {
             categoria_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, description: "Una serie por categoría" },
-            desde: { type: "string", description: "AAAA-MM-DD; para \"todos los datos\", el día del primer registro. Si no dice periodo, hace 3 meses (por semana)" },
+            desde: { type: "string", description: "AAAA-MM-DD, o \"inicio\" para todos los datos (la función busca el primer registro de esas categorías; no lo averigües tú). Si no dice periodo, hace 3 meses (por semana)" },
             hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
             por: { type: "string", enum: ["dia", "semana", "mes"] },
             valor: { type: "string", enum: ["registros", "dias", "monto", "cantidad"], description: "Si no dice qué medir en Salud, usa dias. registros = cuántos hubo (dos el mismo día cuentan 2); dias = días con al menos un registro; monto = pesos (sin signo); cantidad = la de Salud (las veces se suman; intensidad, horas y valor se promedian)" },
@@ -2086,17 +2086,37 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       let etiquetas: string[], series: { nombre: string; valores: (number | null)[] }[];
       // Con de_registros, la línea de abajo del título la escribe la función: qué se cuenta y de cuándo a cuándo
       let subtitulo = "";
+      let avisoGrafica = "";
       const dr = entrada.de_registros;
       if (dr && typeof dr === "object") {
         const hoyG = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
         const esFecha = (f: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(f ?? ""));
-        if (!esFecha(dr.desde)) return { texto: "de_registros.desde va como AAAA-MM-DD.", error: true };
-        const desde = String(dr.desde), hasta = esFecha(dr.hasta) ? String(dr.hasta) : hoyG;
-        const por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "dia") as Por;
+        const desdeInicio = String(dr.desde ?? "").trim().toLowerCase() === "inicio";
+        if (!desdeInicio && !esFecha(dr.desde)) return { texto: "de_registros.desde va como AAAA-MM-DD o \"inicio\".", error: true };
+        const hasta = esFecha(dr.hasta) ? String(dr.hasta) : hoyG;
+        let por = (["dia", "semana", "mes"].includes(String(dr.por)) ? String(dr.por) : "dia") as Por;
+        const porPedido = por;
         const valor = (["registros", "dias", "monto", "cantidad"].includes(String(dr.valor)) ? String(dr.valor) : "registros") as ValorSerie;
         const cats = (Array.isArray(dr.categoria_ids) ? dr.categoria_ids : []).map(String).slice(0, maxSeries)
           .map((id: string) => catalogo.categorias.find((c: Json) => String(c.id) === id)).filter(Boolean);
         if (!cats.length) return { texto: "No encontré esas categorías.", error: true };
+        // "Todos los datos": el primer registro de esas categorías, de la base (sin el límite de filas de consultar_movimientos)
+        let desde = String(dr.desde);
+        if (desdeInicio) {
+          const { data: primero, error: errPrimero } = await sb.from("registros").select("fecha")
+            .in("categoria_id", cats.map((c: Json) => c.id)).order("fecha", { ascending: true }).limit(1);
+          if (errPrimero) return { texto: `Error: ${errPrimero.message}`, error: true };
+          if (!primero?.length) return { texto: "Esas categorías no tienen registros." };
+          desde = fechaLocal(primero[0].fecha, zona).slice(0, 10);
+        }
+        if (desde > hasta) return { texto: "desde va antes que hasta.", error: true };
+        // En líneas, si son demasiados puntos se agrupa sola: por semana y, si aún no cabe, por mes
+        if (tipo === "lineas") {
+          if (por === "dia" && periodos(desde, hasta, "dia").length > maxPuntos) por = "semana";
+          if (por === "semana" && periodos(desde, hasta, "semana").length > maxPuntos) por = "mes";
+        }
+        if (por !== porPedido) avisoGrafica = ` Eran demasiados puntos: quedó agrupada por ${por}; dilo así.`;
+        if (desdeInicio) avisoGrafica += ` Empieza en su primer registro: ${desde}.`;
         const n = periodos(desde, hasta, por).length;
         if (n > maxPuntos) return { texto: `Son ${n} puntos y ${tipo === "lineas" ? "una gráfica de líneas" : "esta gráfica"} admite ${maxPuntos}: ${tipo === "lineas" ? "agrúpalo por semana o por mes" : "usa líneas o agrúpalo por semana o por mes"}, sin preguntarle.`, error: true };
         const filas: FilaSerie[] = [];
@@ -2142,7 +2162,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       let titulo = String(entrada.titulo ?? "Gráfica").slice(0, 80);
       if (subtitulo && sinAcentos(subtitulo).includes(sinAcentos(titulo))) titulo = series.map((x) => x.nombre).join(" vs ").slice(0, 80);
       listas.push({ grafica: { titulo, ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
-      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." };
+      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." + avisoGrafica };
     }
     case "mercado_acciones": {
       // Datos de Finnhub (el plan gratuito: cotización, métricas, analistas, reportes y noticias). Sin esto

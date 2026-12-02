@@ -30,7 +30,7 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   otras herramientas; la app la pinta en SVG (`graficaChatHtml`), porque el chat se vuelve a pintar entero. Para registros
   en el tiempo, `de_registros` calcula la serie de la base (cálculo puro en `grafica.ts`: por día, semana o mes;
   registros, días con registro,
-  pesos o la cantidad de Salud) y el modelo no cuenta nada. Líneas hasta 400 puntos; dona y barras hasta 40.
+  pesos o la cantidad de Salud) y el modelo no cuenta nada. Líneas hasta 400 puntos (si no caben, se agrupan solas por semana o mes); dona y barras hasta 40. Con `desde: "inicio"` la función busca el primer registro.  
   Para inversiones, `mercado_acciones` trae datos del día de Finnhub (precio, rendimientos, P/E,
   analistas, titulares) y `programar_recordatorio` propone un aviso a una hora (`recordatorios_ia`).
   `movimiento_hoy` (cálculo puro en `hoy.ts`) dice cuánto ganó o perdió hoy cada empresa en dólares, ya ordenado, con
