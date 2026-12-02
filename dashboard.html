@@ -6196,8 +6196,8 @@
                                                 const marcas = ds.marcas || [];
                                                 if (marcas.length === 0) return;
                                                 const meta = chart.getDatasetMeta(k);
-                                                // Del mismo diámetro que el grueso de la línea, sin borde
-                                                const ancho = Number(meta.dataset && meta.dataset.options && meta.dataset.options.borderWidth) || Number(ds.borderWidth) || 2;
+                                                // 2 px de diámetro (el doble del grueso de la línea, para que se vean), sin borde
+                                                const ancho = 2;
                                                 marcas.forEach(m => {
                                                     const p = meta.data[m.indice];
                                                     if (!p || p.skip || !isFinite(p.y)) return;
