@@ -26,6 +26,9 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   registran y cómo van) con el que empieza la respuesta general, que termina preguntando en qué
   indagar; además compara cada categoría contra lo normal de la persona, sugiere
   hábitos para registrar según la enfermedad y busca relaciones entre hábitos y enfermedades.
+  `relacion_salud` (cálculo puro en `relacion.ts`) dice si dos categorías de Salud van juntas: una gráfica de puntos
+  (semanas completas, correlación con su recta y si es clara o puede ser casualidad) y una de barras día por día (la segunda
+  el mismo día, al día siguiente y sin la primera); la app dibuja el tipo `dispersion`.
   `mostrar_grafica` dibuja en el chat una gráfica (dona, barras horizontales o líneas) con los números que ya trajeron
   otras herramientas; la app la pinta en SVG (`graficaChatHtml`), porque el chat se vuelve a pintar entero. Para registros
   en el tiempo, `de_registros` calcula la serie de la base (cálculo puro en `grafica.ts`: por día, semana o mes;

@@ -19848,6 +19848,45 @@
                                     }).join('');
                                     const partes = etiquetas.map((e, i) => `<div class="cg-parte"><span><span class="cg-punto" style="background:${colorParte(i)}"></span>${escaparHtml(e)}</span><span>${escaparHtml(valorGraficaChat(valores[i], formato))}${formato === 'pct' ? '' : ` · ${Math.round((Math.max(0, Number(valores[i]) || 0) / total) * 1000) / 10} %`}</span></div>`).join('');
                                     cuerpo = `<div class="cg-dona"><svg viewBox="0 0 42 42">${arcos}</svg><div class="cg-partes">${partes}</div></div>`;
+                                } else if (m.tipo === 'dispersion') {
+                                    // Puntos: cada uno es una semana; las semanas con los mismos valores se juntan en un
+                                    // punto más grande. La línea punteada es la tendencia.
+                                    const puntos = (m.puntos || []).map(p => [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 1]);
+                                    const ejeRedondo = (lo, hi) => {
+                                        if (hi === lo) hi = lo + 1;
+                                        const crudo = (hi - lo) / 4, pot = Math.pow(10, Math.floor(Math.log10(crudo)));
+                                        const enteros = puntos.every(p => Number.isInteger(p[0]) && Number.isInteger(p[1]));
+                                        const paso = [1, 2, 2.5, 5, 10].map(f => f * pot).filter(f => !enteros || Number.isInteger(f)).find(f => f >= crudo) || Math.max(1, Math.ceil(crudo));
+                                        const a = Math.floor(lo / paso) * paso, b = Math.ceil(hi / paso) * paso;
+                                        const marcas = [];
+                                        for (let v = a; v <= b + paso / 2; v += paso) marcas.push(Math.round(v / paso) * paso);
+                                        return { a, b, marcas };
+                                    };
+                                    const ex = ejeRedondo(Math.min(0, ...puntos.map(p => p[0])), Math.max(...puntos.map(p => p[0]), 1));
+                                    const ey = ejeRedondo(Math.min(0, ...puntos.map(p => p[1])), Math.max(...puntos.map(p => p[1]), 1));
+                                    const W = 340, H = 240, izq = 40, der = 12, arr = 12, aba = 44;
+                                    const x = v => izq + (v - ex.a) / (ex.b - ex.a) * (W - izq - der);
+                                    const y = v => arr + (1 - (v - ey.a) / (ey.b - ey.a)) * (H - arr - aba);
+                                    let svg = '';
+                                    ey.marcas.forEach(v => { svg += `<line x1="${izq}" x2="${W - der}" y1="${y(v)}" y2="${y(v)}" stroke="#efede6" stroke-width="1"/><text x="${izq - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="10" fill="#8a8880">${escaparHtml(valorGraficaChat(v, formato, true))}</text>`; });
+                                    ex.marcas.forEach(v => { svg += `<text x="${x(v)}" y="${H - aba + 15}" text-anchor="middle" font-size="10" fill="#8a8880">${escaparHtml(valorGraficaChat(v, formato, true))}</text>`; });
+                                    const ejes = m.ejes || {};
+                                    svg += `<text x="${(izq + W - der) / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5e5d59">${escaparHtml(ejes.x || '')} →</text>`;
+                                    svg += `<text transform="translate(11 ${(arr + H - aba) / 2}) rotate(-90)" text-anchor="middle" font-size="11" fill="#5e5d59">${escaparHtml(ejes.y || '')} →</text>`;
+                                    const maxC = Math.max(...puntos.map(p => p[2]), 1);
+                                    puntos.forEach(p => {
+                                        const r = 3.5 + 5.5 * Math.sqrt((p[2] - 1) / Math.max(1, maxC - 1));
+                                        svg += `<circle cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="${r.toFixed(1)}" fill="${color(0)}" fill-opacity="0.5" stroke="${color(0)}" stroke-width="1"/>`;
+                                    });
+                                    const t = m.tendencia;
+                                    if (t && isFinite(t.pendiente) && isFinite(t.ordenada)) {
+                                        // La recta, recortada al alto de la gráfica
+                                        const enY = v => Math.max(ey.a, Math.min(ey.b, v));
+                                        const x0 = Math.min(...puntos.map(p => p[0])), x1 = Math.max(...puntos.map(p => p[0]));
+                                        svg += `<line x1="${x(x0)}" y1="${y(enY(t.ordenada + t.pendiente * x0))}" x2="${x(x1)}" y2="${y(enY(t.ordenada + t.pendiente * x1))}" stroke="#141413" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+                                    }
+                                    const ley = maxC > 1 ? `<div class="cg-leyenda"><span>Punto más grande: más semanas iguales</span>${t ? '<span>- - - tendencia</span>' : ''}</div>` : (t ? '<div class="cg-leyenda"><span>- - - tendencia</span></div>' : '');
+                                    cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>${ley}`;
                                 } else if (m.tipo === 'lineas') {
                                     // Un null es un periodo sin dato (un promedio sin registros): la línea se corta ahí
                                     const todos = series.flatMap(s => s.valores.filter(v => v !== null && v !== undefined).map(Number));
@@ -21794,14 +21833,19 @@
                                         // tipo, formato, cada serie con su color, cada valor con su serie y la nota
                                         const NOMBRES_COLOR = ['azul', 'verde', 'naranja', 'morado', 'rosa', 'turquesa', 'mostaza', 'gris azulado', 'café', 'verde olivo'];
                                         const colorTexto = i => NOMBRES_COLOR[i % NOMBRES_COLOR.length];
-                                        const TIPOS = { dona: 'dona', barras: 'barras horizontales', lineas: 'líneas' };
+                                        const TIPOS = { dona: 'dona', barras: 'barras horizontales', lineas: 'líneas', dispersion: 'puntos' };
                                         const FORMATOS = { mxn: 'pesos', usd: 'dólares', pct: 'porcentaje', numero: 'número' };
                                         const series = m.series || [];
                                         const etiquetas = m.etiquetas || [];
                                         const cifra = v => v === null || v === undefined ? 'sin dato' : valorGraficaChat(v, m.formato);
                                         const lineas = [`Gráfica (${TIPOS[m.tipo] || m.tipo}, en ${FORMATOS[m.formato] || m.formato}): ${m.titulo || ''}`];
                                         if (m.subtitulo) lineas.push(m.subtitulo);
-                                        if (m.tipo === 'dona') {
+                                        if (m.tipo === 'dispersion') {
+                                            const ejes = m.ejes || {};
+                                            lineas.push(`Eje horizontal: ${ejes.x || ''}; eje vertical: ${ejes.y || ''}`);
+                                            (m.puntos || []).forEach(p => lineas.push(`• ${p[0]}, ${p[1]}: ${p[2]} ${Number(p[2]) === 1 ? 'semana' : 'semanas'}`));
+                                            if (m.tendencia) lineas.push(`Tendencia: y = ${m.tendencia.ordenada} + ${m.tendencia.pendiente}·x`);
+                                        } else if (m.tipo === 'dona') {
                                             const vs = (series[0] && series[0].valores) || [];
                                             const total = vs.reduce((a, v) => a + Math.max(0, Number(v) || 0), 0) || 1;
                                             etiquetas.forEach((e, i) => lineas.push(`• ${e} (${/^otr[oa]s?$/i.test(String(e).trim()) ? 'gris' : colorTexto(i)}): ${cifra(vs[i])}${m.formato === 'pct' ? '' : ` · ${Math.round((Math.max(0, Number(vs[i]) || 0) / total) * 1000) / 10} %`}`));

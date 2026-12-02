@@ -23,6 +23,7 @@ import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe
 import { GICS, SUBINDUSTRIAS_GICS, sectorDeSubindustria } from "./gics.ts";
 import { type EmpresaDia, type Cotizacion, movimientoDelDia } from "./hoy.ts";
 import { dcfPropio, graham, positivo, resumenValores, SUPUESTOS_DCF, textoValorJusto, type Valor } from "./valor.ts";
+import { relacionSalud, type RegistroSalud } from "./relacion.ts";
 import { periodos, serieRegistros, type FilaSerie, type Por, type Valor as ValorSerie } from "./grafica.ts";
 
 // Haiku 4.5 ya no se usa: si el secreto todavía lo nombra, se toma Haiku 5.5
@@ -456,6 +457,27 @@ const HERRAMIENTAS: Json[] = [
         nota: { type: "string", description: "Opcional, una línea corta (máximo 120 caracteres) con lo que no se ve en la gráfica. Con de_registros no se usa: el título y el subtítulo los pone la función. No repitas lo que dices en el texto" },
       },
       required: ["titulo", "tipo", "formato"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "relacion_salud",
+    description:
+      "Para saber si dos categorías de Salud se relacionan (\"¿con más OC hay menos migraña?\", \"¿el café me da migraña?\"). Con todos sus registros calcula y deja dos tarjetas: " +
+      "una gráfica de puntos (cada semana completa: días con la primera contra días con la segunda, o su intensidad promedio) con su línea de tendencia y la fuerza de la relación, " +
+      "y una de barras día por día: qué tan seguido hubo la segunda el mismo día que la primera, al día siguiente y en los días sin la primera. Úsala en vez de mostrar_grafica " +
+      "cuando pregunte por una relación. Contesta en una o dos frases con las lecturas que trae (fuerza y si es clara o puede ser casualidad), sin repetir los números de las tarjetas, " +
+      "y una vez, corto, que una relación no prueba que una cause la otra.",
+    input_schema: {
+      type: "object",
+      properties: {
+        categoria_x: { type: "string", description: "id de la categoría que podría influir (por ejemplo OC, un medicamento o un hábito)" },
+        categoria_y: { type: "string", description: "id de la categoría que se observa (por ejemplo Migraña)" },
+        medida_y: { type: "string", enum: ["dias", "intensidad"], description: "dias (por omisión) = días con registro; intensidad = su cantidad promedio por semana (sólo si mide intensidad o valor)" },
+        desde: { type: "string", description: "AAAA-MM-DD, sólo si pide un periodo; si no, desde que registra las dos" },
+        hasta: { type: "string", description: "AAAA-MM-DD (opcional; hoy si se omite)" },
+      },
+      required: ["categoria_x", "categoria_y"],
       additionalProperties: false,
     },
   },
@@ -2164,6 +2186,59 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       if (subtitulo) nota = "";
       listas.push({ grafica: { titulo, ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
       return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." + avisoGrafica };
+    }
+    case "relacion_salud": {
+      const catX = catalogo.categorias.find((c: Json) => String(c.id) === String(entrada.categoria_x));
+      const catY = catalogo.categorias.find((c: Json) => String(c.id) === String(entrada.categoria_y));
+      if (!catX || !catY) return { texto: "No encontré esas categorías.", error: true };
+      if (String(catX.id) === String(catY.id)) return { texto: "Son la misma categoría: elige dos distintas.", error: true };
+      const medidaY = entrada.medida_y === "intensidad" && ["intensidad", "valor"].includes(String(catY.medida_salud)) ? "intensidad" : "dias";
+      const leer = async (id: unknown) => {
+        const filas: RegistroSalud[] = [];
+        for (let desdeFila = 0; desdeFila < 20000; desdeFila += 1000) {
+          const { data, error } = await sb.from("registros").select("fecha, cantidad").eq("categoria_id", id)
+            .order("fecha", { ascending: true }).range(desdeFila, desdeFila + 999);
+          if (error) throw error;
+          (data ?? []).forEach((r: Json) => filas.push({ dia: fechaLocal(r.fecha, zona).slice(0, 10), cantidad: r.cantidad == null ? null : Number(r.cantidad) }));
+          if ((data ?? []).length < 1000) break;
+        }
+        return filas;
+      };
+      let regX: RegistroSalud[], regY: RegistroSalud[];
+      try { [regX, regY] = await Promise.all([leer(catX.id), leer(catY.id)]); } catch (e) { return { texto: `Error: ${(e as Error).message}`, error: true }; }
+      if (!regX.length || !regY.length) return { texto: `${!regX.length ? catX.nombre : catY.nombre} no tiene registros: no hay con qué comparar.` };
+      const esFecha = (f: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(f ?? ""));
+      const hoyR = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+      // Sin periodo: desde que registra las dos (antes de eso, la que falta no se anotaba)
+      const desde = esFecha(entrada.desde) ? String(entrada.desde) : [regX[0].dia, regY[0].dia].sort()[1];
+      const hasta = esFecha(entrada.hasta) ? String(entrada.hasta) : hoyR;
+      if (desde >= hasta) return { texto: "El periodo es muy corto para comparar.", error: true };
+      const res = relacionSalud({ x: regX, y: regY, nombreX: String(catX.nombre), nombreY: String(catY.nombre), desde, hasta, medidaY });
+      const MESES_R = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+      const corta = (f: string, conAnio: boolean) => `${Number(f.slice(8, 10))} ${MESES_R[Number(f.slice(5, 7)) - 1]}${conAnio ? ` ${f.slice(0, 4)}` : ""}`;
+      const periodoTxt = `${corta(desde, desde.slice(0, 4) !== hasta.slice(0, 4))} – ${corta(hasta, true)}`;
+      const titulo = `${catX.nombre} y ${catY.nombre}`.slice(0, 80);
+      if (zona.conGraficas) {
+        listas.push({ grafica: {
+          titulo, subtitulo: `Cada punto es una semana · ${res.semanas.n} semanas · ${periodoTxt}`, tipo: "dispersion", formato: "numero",
+          ejes: { x: `Días con ${catX.nombre}`, y: medidaY === "intensidad" ? `Intensidad de ${catY.nombre}` : `Días con ${catY.nombre}` },
+          puntos: res.semanas.puntos, ...(res.semanas.r !== null ? { tendencia: { pendiente: res.semanas.pendiente, ordenada: res.semanas.ordenada } } : {}),
+          nota: res.semanas.lectura,
+        } });
+        listas.push({ grafica: {
+          titulo: `¿Hubo ${catY.nombre}?`, subtitulo: `% de días con ${catY.nombre} · ${periodoTxt}`, tipo: "barras", formato: "pct",
+          etiquetas: res.dias.grupos.map((g) => `${g.etiqueta} (${g.dias} días)`), series: [{ nombre: catY.nombre, valores: res.dias.grupos.map((g) => g.pct ?? 0) }],
+          nota: res.dias.lectura,
+        } });
+      }
+      const datos = {
+        periodo: { desde, hasta }, medida_y: medidaY,
+        por_semana: { semanas: res.semanas.n, r: res.semanas.r, p: res.semanas.p, lectura: res.semanas.lectura },
+        dia_por_dia: { grupos: res.dias.grupos.map((g) => ({ grupo: g.etiqueta, dias: g.dias, pct_con_y: g.pct, intensidad_promedio_y: g.intensidad })), lectura: res.dias.lectura },
+      };
+      return { texto: (zona.conGraficas
+        ? "Las dos tarjetas ya se ven (puntos por semana y barras día por día), cada una con su lectura abajo. No repitas sus números: di en una o dos frases qué dicen juntas y, una vez, que una relación no prueba que una cause la otra.\n"
+        : "Esta versión de la app no dibuja gráficas: cuéntale las dos lecturas en pocas palabras.\n") + JSON.stringify(datos) };
     }
     case "mercado_acciones": {
       // Datos de Finnhub (el plan gratuito: cotización, métricas, analistas, reportes y noticias). Sin esto
@@ -4688,7 +4763,7 @@ const SISTEMA_CHAT = (hoy: string, usd: number | null) => `Eres el asistente de 
 Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCercano(hoy)}.
 
 # Cómo respondes
-- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas. Después de la gráfica no ofrezcas otras versiones en el texto ("dímelo", "si quieres…"): si vale la pena otra medida u otro periodo, ofrécelo con preguntar_al_usuario.
+- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas. Para saber si dos cosas de Salud se relacionan ("¿con más OC hay menos migraña?") usa relacion_salud, no una gráfica de líneas. Después de la gráfica no ofrezcas otras versiones en el texto ("dímelo", "si quieres…"): si vale la pena otra medida u otro periodo, ofrécelo con preguntar_al_usuario.
 - Fechas como se dicen, contando desde hoy: hoy, ayer, antier, mañana, "el sábado" (en los últimos o próximos 6 días), "el lunes pasado", "la semana pasada", "este mes", "el mes pasado", "el 28 del mes pasado". La fecha completa sólo si es de hace más de dos meses o si la pide.
 - No le repitas las descripciones de sus cuentas o categorías: son contexto para ti y ya sabe qué son.
 - La descripción de una categoría o cuenta dice qué es y qué entra ("Suscripciones de streaming: Netflix, HBO, Apple TV"). Se guarda fija y nadie la actualiza, así que nunca lleva datos que cambian con el tiempo: últimos cargos, montos o rangos recientes, cuánto lleva pagado, la prioridad (tiene su propio campo); esas cifras las sacas de los movimientos. Sí conserva los datos fijos que dio el usuario y le sirven: condiciones de un plan o crédito (mensualidad, plazo, desde cuándo), para qué es, su meta. Al corregir una descripción quita sólo lo que cambia y deja lo demás tal cual.
