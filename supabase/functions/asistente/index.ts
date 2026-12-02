@@ -2237,13 +2237,13 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         } });
       }
       const datos = {
-        periodo: { desde, hasta }, medida_y: medidaY,
+        resumen: res.resumen, periodo: { desde, hasta }, medida_y: medidaY,
         por_semana: { semanas: res.semanas.n, r: res.semanas.r, p: res.semanas.p, lectura: res.semanas.lectura },
         dia_por_dia: { grupos: res.dias.grupos.map((g) => ({ grupo: g.etiqueta, dias: g.dias, pct_con_y: g.pct, intensidad_promedio_y: g.intensidad })), lectura: res.dias.lectura },
       };
       return { texto: (zona.conGraficas
         ? (zona.conDispersion ? "Las dos tarjetas ya se ven (puntos por semana y barras día por día), cada una con su lectura abajo." : "Se ve la tarjeta de barras día por día; esta versión de la app no dibuja la de puntos: dile la lectura por semana en una frase y que actualice la app para ver la gráfica.")
-          + " No repitas los porcentajes: di en una o dos frases qué dicen las lecturas (sólo lo que traen; no afirmes nada que no digan) y, una vez, que una relación no prueba que una cause la otra.\n"
+          + ` Tu respuesta es sólo este resumen, tal cual, sin números agregados ni ofrecer nada más (si vale la pena seguir, usa preguntar_al_usuario): "${res.resumen}"\n`
         : "Esta versión de la app no dibuja gráficas: cuéntale las dos lecturas en pocas palabras.\n") + JSON.stringify(datos) };
     }
     case "mercado_acciones": {

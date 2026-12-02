@@ -80,6 +80,7 @@ export function relacionSalud(opciones: {
 
   const queY = medidaY === "intensidad" ? `intensidad promedio de ${nombreY}` : `días con ${nombreY}`;
   let lecturaSemanas: string;
+  const semanaClara = r !== null && Math.abs(r) >= 0.1 && pR !== null && pR < 0.05;
   if (r === null) lecturaSemanas = n < 3 ? "Muy pocas semanas completas para calcular una relación." : `No se puede calcular: ${nombreX} o ${nombreY} no cambió de una semana a otra.`;
   else {
     const fuerza = fuerzaRelacion(r);
@@ -102,6 +103,7 @@ export function relacionSalud(opciones: {
   const pct = (g: typeof grupos.sin) => g.dias ? redondear((g.conY / g.dias) * 100, 1) : null;
   const intensidad = (g: typeof grupos.sin) => g.int.length ? redondear(g.int.reduce((a, b) => a + b, 0) / g.int.length, 1) : null;
   // El mismo día y el día siguiente a X, cada uno contra los días sin X (prueba de dos proporciones)
+  const claras: { cuando: string; dif: number }[] = [];
   const comparar = (g: typeof grupos.sin, cuando: string) => {
     const b = grupos.sin;
     if (g.dias < 5 || b.dias < 5) return `${cuando}: muy pocos días para comparar.`;
@@ -109,12 +111,24 @@ export function relacionSalud(opciones: {
     const ee = Math.sqrt(p * (1 - p) * (1 / g.dias + 1 / b.dias));
     const pDif = ee > 0 ? pDosColas((p1 - p2) / ee) : 1;
     const dif = Math.round((p1 - p2) * 100);
+    if (Math.abs(dif) >= 3 && pDif < 0.05) claras.push({ cuando, dif });
     return Math.abs(dif) < 3 ? `${cuando}: casi igual que sin ${nombreX} (${pct(g)} % contra ${pct(b)} %).`
       : `${cuando}: ${dif < 0 ? "menos" : "más"} ${nombreY} que sin ${nombreX}, ${pct(g)} % contra ${pct(b)} % (${dif > 0 ? "+" : "−"}${Math.abs(dif)} puntos)${pDif < 0.05 ? "; la diferencia es clara" : "; puede ser casualidad"}.`;
   };
   const lecturaDias = `${comparar(grupos.mismo, `El mismo día que ${nombreX}`)} ${comparar(grupos.despues, `El día después`)}`;
 
+  // El resumen para el chat, ya escrito: el modelo lo pega tal cual (repetía los porcentajes de la tarjeta)
+  const partes: string[] = [];
+  if (semanaClara && r !== null) partes.push(`por semana, con más ${nombreX} hubo ${r < 0 ? "menos" : "más"} ${queY} (${fuerzaRelacion(r)})`);
+  claras.forEach((c) => partes.push(`${c.cuando[0].toLowerCase()}${c.cuando.slice(1)} hubo ${c.dif < 0 ? "menos" : "más"} ${nombreY} que sin ${nombreX}`));
+  const resumen = partes.length
+    ? `Sí se ve una relación entre ${nombreX} y ${nombreY}: ${partes.join(", y ")}. Una relación no prueba que una cause la otra.`
+    : r === null && (grupos.despues.dias < 5 || grupos.sin.dias < 5)
+      ? `Todavía hay muy pocos registros para saber si ${nombreX} y ${nombreY} se relacionan.`
+      : `No se ve una relación clara entre ${nombreX} y ${nombreY}: ${r !== null && Math.abs(r) < 0.1 ? "por semana no cambian juntas" : "por semana la relación es débil"} y día por día las diferencias son chicas y pueden ser casualidad.`;
+
   return {
+    resumen,
     semanas: { n, r: r === null ? null : redondear(r), p: pR === null ? null : redondear(pR, 3), pendiente: redondear(pendiente, 3), ordenada: redondear(ordenada, 3), puntos, lectura: lecturaSemanas, queY },
     dias: {
       grupos: [
