@@ -410,6 +410,40 @@ const HERRAMIENTAS: Json[] = [
     },
   },
   {
+    name: "mostrar_grafica",
+    description:
+      "Dibuja una gráfica en una tarjeta del chat. Úsala SIEMPRE que pida una gráfica o cuando una comparación se entienda mejor viéndola (reparto del portafolio, " +
+      "ganancia por empresa, gasto por categoría o por mes). Sí puedes hacer gráficas: nunca digas que no. Los números salen tal cual de lo que trajeron las " +
+      "herramientas en este turno (resumen_inversiones, resumen_por_categoria, flujo_mensual...): consúltalos antes y no inventes ni estimes ninguno. " +
+      "tipo: \"dona\" para partes de un todo (una serie, valores positivos; p. ej. peso_pct de cada empresa), \"barras\" para comparar cosas (barras horizontales, " +
+      "acepta negativos, hasta 2 series; p. ej. plusvalía por empresa), \"lineas\" para cómo cambia algo en el tiempo (etiquetas en orden, hasta 4 series). " +
+      "Con muchas partes, ordénalas de mayor a menor y junta las chicas en \"Otras\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        titulo: { type: "string", description: "Título corto, por ejemplo \"Peso de cada empresa\"" },
+        tipo: { type: "string", enum: ["dona", "barras", "lineas"] },
+        formato: { type: "string", enum: ["mxn", "usd", "pct", "numero"], description: "Cómo se leen los valores: pesos, dólares, porcentaje o número" },
+        etiquetas: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 40, description: "Nombre de cada barra, rebanada o punto (en líneas, los periodos en orden)" },
+        series: {
+          type: "array", minItems: 1, maxItems: 4,
+          items: {
+            type: "object",
+            properties: {
+              nombre: { type: "string", description: "Nombre de la serie (sale en la leyenda si hay más de una)" },
+              valores: { type: "array", items: { type: "number" }, description: "Un valor por etiqueta, en el mismo orden" },
+            },
+            required: ["nombre", "valores"],
+            additionalProperties: false,
+          },
+        },
+        nota: { type: "string", description: "Una línea opcional abajo de la gráfica (de dónde salen los datos o qué fecha son)" },
+      },
+      required: ["titulo", "tipo", "formato", "etiquetas", "series"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "resumen_inversiones",
     description:
       "Cómo van las inversiones (GBM), calculado de todos sus movimientos: por cuenta, pesos y dólares aportados y retirados, saldo de la Caja GBM en dólares, " +
@@ -1168,6 +1202,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // conHora: la app que llama sabe guardar la hora de un movimiento propuesto (las versiones
 // viejas insertaban los datos tal cual y un campo de más hacía fallar el registro)
 // conListas: la app sabe pintar la tarjeta de mostrar_movimientos (las viejas no la ven)
+// conGraficas: la app sabe dibujar la tarjeta de mostrar_grafica
 // conInversion: la app sabe aplicar propuestas de inversión
 // conAltas: la app sabe crear cuentas y categorías propuestas y cambiar el saldo inicial
 // conPorNombre: la app sabe registrar un movimiento en una categoría propuesta que aún no existe
@@ -1186,7 +1221,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // los ajustes del teléfono) o no_disponible (en iPhone, la app no se abrió desde la pantalla de inicio)
 // telefonosConAvisos: cuántos teléfonos del usuario los tienen activados (éste incluido)
 // recurrentes: las recurrencias que la app ya detectó (pantalla Recurrentes), con sus próximas fechas
-type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
+type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
 const ESTADOS_AVISOS = ["activos", "apagados", "negados", "no_disponible"];
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 function limpiarRecurrentes(lista: unknown): Json[] | undefined {
@@ -2026,6 +2061,22 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       if (!zona.conListas) return { texto: `Esta versión de la app no muestra tarjetas: escríbelos tú, en una lista corta.\n${recortar(movimientos)}` };
       listas.push({ titulo: String(entrada.titulo ?? "Movimientos").slice(0, 80), movimientos });
       return { texto: `Se mostraron ${movimientos.length} movimientos en una tarjeta. No los repitas en el texto: si acaso, una frase con lo más importante.` };
+    }
+    case "mostrar_grafica": {
+      const tipo = ["dona", "barras", "lineas"].includes(String(entrada.tipo)) ? String(entrada.tipo) : "barras";
+      const formato = ["mxn", "usd", "pct", "numero"].includes(String(entrada.formato)) ? String(entrada.formato) : "numero";
+      const etiquetas = (Array.isArray(entrada.etiquetas) ? entrada.etiquetas : []).map((e: unknown) => String(e ?? "").slice(0, 40)).slice(0, 40);
+      const maxSeries = tipo === "dona" ? 1 : tipo === "barras" ? 2 : 4;
+      const crudas = (Array.isArray(entrada.series) ? entrada.series : []).slice(0, maxSeries);
+      if (!etiquetas.length || !crudas.length) return { texto: "Faltan las etiquetas o los valores de la gráfica.", error: true };
+      const series = crudas.map((s: Json) => ({ nombre: String(s?.nombre ?? "").slice(0, 40), valores: (Array.isArray(s?.valores) ? s.valores : []).map(Number) }));
+      const mal = series.find((s: Json) => s.valores.length !== etiquetas.length || s.valores.some((v: number) => !Number.isFinite(v)));
+      if (mal) return { texto: `La serie "${mal.nombre}" debe traer un número por etiqueta (${etiquetas.length}).`, error: true };
+      if (tipo === "dona" && series[0].valores.some((v: number) => v < 0)) return { texto: "Una dona sólo lleva valores positivos: usa barras para lo que tiene negativos.", error: true };
+      if (!zona.conGraficas) return { texto: "Esta versión de la app no dibuja gráficas: da los números en una lista corta y dile que actualice la app para verlas." };
+      const nota = String(entrada.nota ?? "").trim().slice(0, 160);
+      listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
+      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números en el texto: si acaso, una o dos frases con lo más importante." };
     }
     case "mercado_acciones": {
       // Datos de Finnhub (el plan gratuito: cotización, métricas, analistas, reportes y noticias). Sin esto
@@ -4550,7 +4601,7 @@ const SISTEMA_CHAT = (hoy: string, usd: number | null) => `Eres el asistente de 
 Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCercano(hoy)}.
 
 # Cómo respondes
-- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos.
+- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas.
 - Fechas como se dicen, contando desde hoy: hoy, ayer, antier, mañana, "el sábado" (en los últimos o próximos 6 días), "el lunes pasado", "la semana pasada", "este mes", "el mes pasado", "el 28 del mes pasado". La fecha completa sólo si es de hace más de dos meses o si la pide.
 - No le repitas las descripciones de sus cuentas o categorías: son contexto para ti y ya sabe qué son.
 - La descripción de una categoría o cuenta dice qué es y qué entra ("Suscripciones de streaming: Netflix, HBO, Apple TV"). Se guarda fija y nadie la actualiza, así que nunca lleva datos que cambian con el tiempo: últimos cargos, montos o rangos recientes, cuánto lleva pagado, la prioridad (tiene su propio campo); esas cifras las sacas de los movimientos. Sí conserva los datos fijos que dio el usuario y le sirven: condiciones de un plan o crédito (mensualidad, plazo, desde cuándo), para qué es, su meta. Al corregir una descripción quita sólo lo que cambia y deja lo demás tal cual.
@@ -5346,7 +5397,7 @@ Deno.serve(async (req) => {
     const historial: Json[] = Array.isArray(entrada.mensajes) ? entrada.mensajes : [];
     if (historial.length === 0) return responder({ error: "No hay mensaje." }, 400);
 
-    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
+    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
     const hoy = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
     const nuevos: Json[] = [];
     const propuestas: Json[] = [];

@@ -267,6 +267,27 @@
             color: #8a8880; text-align: right; }
         .chat-origen b { font-weight: 600; }
         /* Lo que la IA guardó en su memoria: una línea discreta bajo su respuesta */
+        /* Gráficas que dibuja el asistente */
+        .chat-grafica { align-self: stretch; background: #ffffff; border: 0.5px solid #e3e1d8; border-radius: 20px; padding: 14px 16px 12px;
+            box-shadow: 0 1px 3px rgba(20, 20, 19, 0.04); }
+        .chat-grafica .cg-titulo { font-size: 15px; font-weight: 600; color: #141413; margin-bottom: 10px; }
+        .chat-grafica svg { display: block; width: 100%; height: auto; overflow: visible; }
+        .chat-grafica .cg-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: #5e5d59; margin-top: 8px; }
+        .chat-grafica .cg-punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+        .chat-grafica .cg-fila { padding: 6px 0; }
+        .chat-grafica .cg-fila-cab { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; color: #141413; margin-bottom: 4px; }
+        .chat-grafica .cg-fila-cab span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .chat-grafica .cg-fila-cab span:last-child { font-weight: 600; white-space: nowrap; }
+        .chat-grafica .cg-pista { position: relative; height: 8px; border-radius: 4px; background: #f2f0ea; margin-top: 3px; }
+        .chat-grafica .cg-pista i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+        .chat-grafica .cg-cero { position: absolute; top: -2px; bottom: -2px; width: 1px; background: #c9c6bc; }
+        .chat-grafica .cg-dona { display: flex; align-items: center; gap: 16px; }
+        .chat-grafica .cg-dona svg { width: 130px; flex: 0 0 130px; }
+        .chat-grafica .cg-partes { flex: 1; min-width: 0; font-size: 13px; }
+        .chat-grafica .cg-parte { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; color: #141413; }
+        .chat-grafica .cg-parte span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .chat-grafica .cg-parte span:last-child { color: #5e5d59; white-space: nowrap; }
+        .chat-grafica .cg-nota { font-size: 12px; color: #8a8880; margin-top: 10px; }
         /* Movimientos que enseña el asistente: tarjeta agrupada por día */
         .chat-movs { align-self: stretch; background: #ffffff; border: 0.5px solid #e3e1d8; border-radius: 20px; padding: 6px 16px 8px;
             box-shadow: 0 1px 3px rgba(20, 20, 19, 0.04); }
@@ -19765,6 +19786,90 @@
                                 return html + '</div>';
                             }
 
+                            // Gráfica que dibuja el asistente (dona, barras horizontales o líneas). Es HTML y SVG
+                            // en texto, porque el chat se vuelve a pintar entero con cada mensaje.
+                            const COLORES_GRAFICA_CHAT = ['#3d6fd9', '#2f9e6b', '#e08a2e', '#8e5cc4', '#d14b6a', '#2aa7b8', '#b8962e', '#6b7a8f', '#c0662f', '#5a9e3a'];
+                            function valorGraficaChat(v, formato, corto) {
+                                const n = Number(v) || 0;
+                                if (formato === 'pct') return `${Math.round(n * 100) / 100} %`;
+                                if (corto && Math.abs(n) >= 1000) {
+                                    const k = Math.abs(n) >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : `${Math.round(n / 100) / 10}k`;
+                                    return formato === 'numero' ? k : `${n < 0 ? '-' : ''}$${k.replace('-', '')}`;
+                                }
+                                if (formato === 'mxn') return fMoneda(n);
+                                if (formato === 'usd') return `${fMoneda(n)} USD`;
+                                return n.toLocaleString('es-MX', { maximumFractionDigits: 2 });
+                            }
+                            function graficaChatHtml(m) {
+                                const etiquetas = m.etiquetas || [], series = m.series || [], formato = m.formato;
+                                const color = i => COLORES_GRAFICA_CHAT[i % COLORES_GRAFICA_CHAT.length];
+                                // "Otras" (lo chico que se juntó) va en gris para no competir con las demás
+                                const colorParte = i => /^otr[oa]s?$/i.test(String(etiquetas[i] || '').trim()) ? '#c9c6bc' : color(i);
+                                const leyenda = series.length > 1 ? `<div class="cg-leyenda">${series.map((s, i) => `<span><span class="cg-punto" style="background:${color(i)}"></span>${escaparHtml(s.nombre)}</span>`).join('')}</div>` : '';
+                                let cuerpo = '';
+                                if (m.tipo === 'dona') {
+                                    const valores = (series[0] && series[0].valores) || [];
+                                    const total = valores.reduce((a, v) => a + Math.max(0, Number(v) || 0), 0) || 1;
+                                    const r = 15.9155, c = 2 * Math.PI * r;
+                                    let acumulado = 0;
+                                    const arcos = valores.map((v, i) => {
+                                        const parte = Math.max(0, Number(v) || 0) / total * c;
+                                        const arco = `<circle cx="21" cy="21" r="${r}" fill="none" stroke="${colorParte(i)}" stroke-width="6" stroke-dasharray="${parte} ${c - parte}" stroke-dashoffset="${-acumulado}" transform="rotate(-90 21 21)"/>`;
+                                        acumulado += parte;
+                                        return arco;
+                                    }).join('');
+                                    const partes = etiquetas.map((e, i) => `<div class="cg-parte"><span><span class="cg-punto" style="background:${colorParte(i)}"></span>${escaparHtml(e)}</span><span>${escaparHtml(valorGraficaChat(valores[i], formato))}${formato === 'pct' ? '' : ` · ${Math.round((Math.max(0, Number(valores[i]) || 0) / total) * 1000) / 10} %`}</span></div>`).join('');
+                                    cuerpo = `<div class="cg-dona"><svg viewBox="0 0 42 42">${arcos}</svg><div class="cg-partes">${partes}</div></div>`;
+                                } else if (m.tipo === 'lineas') {
+                                    const todos = series.flatMap(s => s.valores.map(Number));
+                                    let min = Math.min(...todos), max = Math.max(...todos);
+                                    if (min > 0 && (max - min) > max * 0.5) min = 0;
+                                    if (max === min) { max += 1; min -= 1; }
+                                    const holgura = (max - min) * 0.08; max += holgura; if (min !== 0) min -= holgura;
+                                    const W = 340, H = 190, izq = 46, der = 8, arr = 8, aba = 24;
+                                    const x = i => izq + (etiquetas.length > 1 ? i / (etiquetas.length - 1) : 0.5) * (W - izq - der);
+                                    const y = v => arr + (1 - (v - min) / (max - min)) * (H - arr - aba);
+                                    let svg = '';
+                                    for (let k = 0; k <= 3; k++) {
+                                        const v = min + (max - min) * k / 3, yy = y(v);
+                                        svg += `<line x1="${izq}" x2="${W - der}" y1="${yy}" y2="${yy}" stroke="#efede6" stroke-width="1"/><text x="${izq - 6}" y="${yy + 3.5}" text-anchor="end" font-size="10" fill="#8a8880">${escaparHtml(valorGraficaChat(v, formato, true))}</text>`;
+                                    }
+                                    if (min < 0 && max > 0) svg += `<line x1="${izq}" x2="${W - der}" y1="${y(0)}" y2="${y(0)}" stroke="#c9c6bc" stroke-width="1"/>`;
+                                    const paso = Math.max(1, Math.ceil(etiquetas.length / 5));
+                                    etiquetas.forEach((e, i) => {
+                                        if (i % paso && i !== etiquetas.length - 1) return;
+                                        if (i !== etiquetas.length - 1 && etiquetas.length - 1 - i < paso / 2) return;
+                                        const ancla = i === 0 && etiquetas.length > 1 ? 'start' : i === etiquetas.length - 1 && etiquetas.length > 1 ? 'end' : 'middle';
+                                        svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="${ancla}" font-size="10" fill="#8a8880">${escaparHtml(e.length > 12 ? e.slice(0, 11) + '…' : e)}</text>`;
+                                    });
+                                    series.forEach((s, j) => {
+                                        const puntos = s.valores.map((v, i) => `${x(i).toFixed(1)},${y(Number(v)).toFixed(1)}`).join(' ');
+                                        svg += `<polyline points="${puntos}" fill="none" stroke="${color(j)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+                                        if (s.valores.length <= 14) svg += s.valores.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(Number(v)).toFixed(1)}" r="2.6" fill="${color(j)}"/>`).join('');
+                                    });
+                                    const ultimos = series.length === 1 ? `<div class="cg-leyenda"><span>${escaparHtml(etiquetas[etiquetas.length - 1])}: <b style="color:#141413">${escaparHtml(valorGraficaChat(series[0].valores[series[0].valores.length - 1], formato))}</b></span></div>` : '';
+                                    cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>${leyenda}${ultimos}`;
+                                } else {
+                                    // Barras horizontales: caben nombres largos en el teléfono y aceptan negativos
+                                    const todos = series.flatMap(s => s.valores.map(Number));
+                                    const min = Math.min(0, ...todos), max = Math.max(0, ...todos);
+                                    const rango = (max - min) || 1;
+                                    const cero = (-min / rango) * 100;
+                                    cuerpo = etiquetas.map((e, i) => {
+                                        const pistas = series.map((s, j) => {
+                                            const v = Number(s.valores[i]) || 0;
+                                            const ancho = Math.abs(v) / rango * 100;
+                                            const desde = v < 0 ? cero - ancho : cero;
+                                            const tono = series.length > 1 ? color(j) : v < 0 ? '#d14b6a' : color(0);
+                                            return `<div class="cg-pista">${min < 0 ? `<span class="cg-cero" style="left:${cero}%"></span>` : ''}<i style="left:${desde}%; width:${Math.max(ancho, 0.8)}%; background:${tono}"></i></div>`;
+                                        }).join('');
+                                        const cifras = series.map(s => valorGraficaChat(s.valores[i], formato)).join(' · ');
+                                        return `<div class="cg-fila"><div class="cg-fila-cab"><span>${escaparHtml(e)}</span><span>${escaparHtml(cifras)}</span></div>${pistas}</div>`;
+                                    }).join('') + leyenda;
+                                }
+                                return `<div class="chat-grafica"><div class="cg-titulo">${escaparHtml(m.titulo || 'Gráfica')}</div>${cuerpo}${m.nota ? `<div class="cg-nota">${escaparHtml(m.nota)}</div>` : ''}</div>`;
+                            }
+
                             function textoChatHtml(texto) {
                                 // Bloques de código (```): tal cual, con botón Copiar. Mientras llega, el que no ha cerrado también
                                 const bloques = [];
@@ -20093,6 +20198,7 @@
                                     if (m.rol === 'asistente') return `<div class="chat-asistente">${textoChatHtml(m.texto)}</div>`;
                                     if (m.rol === 'memoria') return `<div class="chat-memoria"><span>🧠</span><span>${escaparHtml(m.texto)}</span></div>`;
                                     if (m.rol === 'movimientos') return movimientosChatHtml(m);
+                                    if (m.rol === 'grafica') return graficaChatHtml(m);
                                     if (m.rol === 'error') {
                                         const e = errorIaAmigable(m.texto);
                                         // Sin crédito: un botón a la página de pagos de Anthropic (comprar crédito no se
@@ -20214,7 +20320,7 @@
                                     const estadoAvisos = await estadoAvisosTelefono();
                                     const { data, error } = await clienteSupabase.functions.invoke('asistente', {
                                         signal: controladorChat.signal,
-                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_seguir: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
+                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_seguir: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
                                     });
                                     if (error) {
                                         let cuerpo = {};
@@ -20226,7 +20332,7 @@
                                     // El plan que armó o actualizó (o null si ya no hace falta)
                                     if ('plan' in data) guardarPlanIa(data.plan);
                                     if (data.texto) chatUi.push({ rol: 'asistente', texto: data.texto });
-                                    (data.listas || []).forEach(l => chatUi.push({ rol: 'movimientos', titulo: l.titulo, movimientos: l.movimientos || [] }));
+                                    (data.listas || []).forEach(l => chatUi.push(l.grafica ? { rol: 'grafica', ...l.grafica } : { rol: 'movimientos', titulo: l.titulo, movimientos: l.movimientos || [] }));
                                     (data.memoria || []).forEach(n => chatUi.push({ rol: 'memoria', texto: `${n.accion === 'corregida' ? 'Actualicé' : 'Recordé'}: ${n.nota}` }));
                                     (data.propuestas || []).forEach(p => {
                                         // La versión corregida sustituye a la tarjeta anterior que seguía sin confirmar
@@ -21614,6 +21720,10 @@
                                             const extra = r.descripcion && r.categoria ? ` (${r.categoria})` : '';
                                             lineas.push(`• ${r.descripcion || r.categoria || 'Movimiento'}${extra}: ${cifra}`);
                                         });
+                                        partes.push(lineas.join('\n'));
+                                    } else if (m.rol === 'grafica') {
+                                        const lineas = [`Gráfica: ${m.titulo || ''}`];
+                                        (m.etiquetas || []).forEach((e, i) => lineas.push(`• ${e}: ${(m.series || []).map(s => valorGraficaChat(s.valores[i], m.formato)).join(' · ')}`));
                                         partes.push(lineas.join('\n'));
                                     } else if (m.rol === 'error') {
                                         const e = errorIaAmigable(m.texto);
