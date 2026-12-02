@@ -247,6 +247,8 @@
         #sec-asistente .chat-mensajes.chat-captura { position: fixed; left: -10000px; top: 0; height: auto; max-height: none; overflow: visible;
             flex: none; margin: 0; padding: 20px; box-sizing: border-box; background: #faf9f5; }
         #sec-asistente .chat-mensajes.chat-captura::after { display: none; }
+        /* Safari pinta mal las sombras en la captura (una franja gris al lado): ahí van sin sombra */
+        #sec-asistente .chat-mensajes.chat-captura * { box-shadow: none !important; }
         @keyframes chatMenuAbre { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
         #sec-asistente .chat-aviso-copiado { position: absolute; top: calc(66px + env(safe-area-inset-top)); left: 50%; z-index: 4; transform: translate(-50%, -6px);
             padding: 8px 14px; border-radius: 999px; background: #3d3d3a; color: #fff; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; white-space: nowrap; }
@@ -19852,7 +19854,7 @@
                                     if (min > 0 && (max - min) > max * 0.5) min = 0;
                                     if (max === min) { max += 1; min = min > 0 && min < 1 ? 0 : min - 1; }
                                     // Marcas redondas en el eje (1, 2, 5 por potencia de 10)
-                                    const crudo = (max - min) / 3, pot = Math.pow(10, Math.floor(Math.log10(crudo)));
+                                    const crudo = (max - min) / 4, pot = Math.pow(10, Math.floor(Math.log10(crudo)));
                                     // Si todos los valores son enteros (conteos), las marcas también: nada de 2.5 registros
                                     const enteros = todos.every(v => Number.isInteger(v));
                                     const paso = [1, 2, 2.5, 5, 10].map(f => f * pot).filter(f => !enteros || Number.isInteger(f)).find(f => f >= crudo) || Math.max(1, Math.ceil(crudo));
@@ -19871,7 +19873,8 @@
                                     const cadaX = Math.max(1, Math.ceil(etiquetas.length / 5));
                                     etiquetas.forEach((e, i) => {
                                         if (i % cadaX && i !== etiquetas.length - 1) return;
-                                        if (i !== etiquetas.length - 1 && etiquetas.length - 1 - i < cadaX / 2) return;
+                                        // La última siempre va: la que le quede a menos de 60 px se quita para que no se encimen
+                                        if (i !== etiquetas.length - 1 && x(etiquetas.length - 1) - x(i) < 60) return;
                                         const ancla = i === 0 && etiquetas.length > 1 ? 'start' : i === etiquetas.length - 1 && etiquetas.length > 1 ? 'end' : 'middle';
                                         svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="${ancla}" font-size="10" fill="#8a8880">${escaparHtml(e.length > 12 ? e.slice(0, 11) + '…' : e)}</text>`;
                                     });
