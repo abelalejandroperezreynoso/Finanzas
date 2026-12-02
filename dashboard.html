@@ -21759,8 +21759,25 @@
                                         });
                                         partes.push(lineas.join('\n'));
                                     } else if (m.rol === 'grafica') {
-                                        const lineas = [`Gráfica: ${m.titulo || ''}`];
-                                        (m.etiquetas || []).forEach((e, i) => lineas.push(`• ${e}: ${(m.series || []).map(s => s.valores[i] === null ? '—' : valorGraficaChat(s.valores[i], m.formato)).join(' · ')}`));
+                                        // Todo lo que se ve en la tarjeta, para que quien lo lea (otra IA) la imagine igual:
+                                        // tipo, formato, cada serie con su color, cada valor con su serie y la nota
+                                        const NOMBRES_COLOR = ['azul', 'verde', 'naranja', 'morado', 'rosa', 'turquesa', 'mostaza', 'gris azulado', 'café', 'verde olivo'];
+                                        const colorTexto = i => NOMBRES_COLOR[i % NOMBRES_COLOR.length];
+                                        const TIPOS = { dona: 'dona', barras: 'barras horizontales', lineas: 'líneas' };
+                                        const FORMATOS = { mxn: 'pesos', usd: 'dólares', pct: 'porcentaje', numero: 'número' };
+                                        const series = m.series || [];
+                                        const etiquetas = m.etiquetas || [];
+                                        const cifra = v => v === null || v === undefined ? 'sin dato' : valorGraficaChat(v, m.formato);
+                                        const lineas = [`Gráfica (${TIPOS[m.tipo] || m.tipo}, en ${FORMATOS[m.formato] || m.formato}): ${m.titulo || ''}`];
+                                        if (m.tipo === 'dona') {
+                                            const vs = (series[0] && series[0].valores) || [];
+                                            const total = vs.reduce((a, v) => a + Math.max(0, Number(v) || 0), 0) || 1;
+                                            etiquetas.forEach((e, i) => lineas.push(`• ${e} (${/^otr[oa]s?$/i.test(String(e).trim()) ? 'gris' : colorTexto(i)}): ${cifra(vs[i])}${m.formato === 'pct' ? '' : ` · ${Math.round((Math.max(0, Number(vs[i]) || 0) / total) * 1000) / 10} %`}`));
+                                        } else {
+                                            if (series.length > 1) lineas.push(`Series: ${series.map((s, j) => `${s.nombre} (${colorTexto(j)})`).join(', ')}`);
+                                            etiquetas.forEach((e, i) => lineas.push(`• ${e}: ${series.map(s => (series.length > 1 ? `${s.nombre} ` : '') + cifra(s.valores[i])).join(' · ')}`));
+                                        }
+                                        if (m.nota) lineas.push(`Nota: ${m.nota}`);
                                         partes.push(lineas.join('\n'));
                                     } else if (m.rol === 'error') {
                                         const e = errorIaAmigable(m.texto);
