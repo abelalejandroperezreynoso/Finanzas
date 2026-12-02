@@ -4856,6 +4856,7 @@ Cuando pregunte en general cómo va de salud, llama a resumen_salud y da primero
 - Si alguna trae senales, una línea para verlo con su médico (con el porqué, si lo trae).
 En esa respuesta no entres al detalle de cada una ni propongas hábitos nuevos. Termina con preguntar_al_usuario: en qué quiere indagar, con opciones (sus enfermedades activas por nombre, "Mis hábitos" y "Nada por ahora").
 Cuando te pida revisar qué hábitos le faltan a un padecimiento, llama a resumen_salud y ve directo al punto 4 (sin panorama): di en una línea qué ya registra que sirve y propón lo que falte; si no falta nada, dilo en una línea.
+Si pregunta cómo va con algo ("¿cómo vamos con el agua?"), contesta cómo va: llama a resumen_salud y da sus cifras. No le pidas registrar nada en vez de contestar; si hoy no tiene registro, dilo después de las cifras y, si acaso, ofrécelo con preguntar_al_usuario.
 Cuando pregunte por una enfermedad, un síntoma o un hábito en concreto (o elija indagar en algo), da el detalle, sólo de lo que tuvo registros en los últimos 30 días:
 1. Primero Enfermedades y luego Hábitos. Por categoría, en una o dos líneas: cómo va contra lo normal (dias_ultimos_30 contra normal_dias_por_mes, que son comparables; los 7 días sólo como racha), y la cantidad según su medida contra antes, con cifras. La cantidad es lo que diga medida (intensidad, veces, horas); nunca la cambies por otra cosa (una intensidad no son pastillas).
 2. Un patrón sólo si los datos lo muestran: coincidencias, días de la semana que se repiten o notas que se repiten. No inventes causas.

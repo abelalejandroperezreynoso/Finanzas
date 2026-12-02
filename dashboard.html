@@ -21864,6 +21864,9 @@
                                         partes.push(['Propuesta: ' + (p.resumen || 'Cambio propuesto'), detalle, ESTADOS[m.estado] || ''].filter(Boolean).join('\n'));
                                     }
                                 });
+                                // La pregunta que sigue abierta abajo, con sus opciones
+                                const abierta = preguntasPendientesAsistente();
+                                if (abierta) abierta.preguntas.forEach(q => partes.push(`Pregunta del asistente (sin contestar): ${q.pregunta}${(q.opciones || []).length ? `\nOpciones: ${q.opciones.join(' · ')}` : ''}`));
                                 return partes.join('\n\n');
                             }
 
@@ -22034,6 +22037,16 @@
                                 copia.innerHTML = caja.innerHTML;
                                 // Los puntos de "escribiendo" no son parte de la conversación
                                 copia.querySelectorAll('.chat-escribiendo').forEach(n => n.remove());
+                                // La tarjeta de abajo (una pregunta o los pendientes) va fuera de los mensajes: se agrega al final
+                                const seccion = document.getElementById('sec-asistente');
+                                const tarjeta = document.getElementById('chatPreguntas');
+                                if (seccion && seccion.classList.contains('con-preguntas') && tarjeta && tarjeta.innerHTML.trim()) {
+                                    const t = tarjeta.cloneNode(true);
+                                    t.removeAttribute('id');
+                                    t.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+                                    t.style.cssText = 'display:block; max-height:none; overflow:visible; margin:0;';
+                                    copia.appendChild(t);
+                                }
                                 const ancho = caja.clientWidth;
                                 copia.style.width = ancho + 'px';
                                 caja.parentNode.appendChild(copia);
