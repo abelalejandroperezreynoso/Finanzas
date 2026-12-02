@@ -2137,7 +2137,11 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         const frase = corte.lastIndexOf(". ");
         nota = frase > 60 ? corte.slice(0, frase + 1) : `${corte.slice(0, corte.lastIndexOf(" "))}…`;
       }
-      listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
+      // Si el título sólo repite el subtítulo ("Días con registro por semana"), el título pasa a ser lo que se compara
+      const sinAcentos = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      let titulo = String(entrada.titulo ?? "Gráfica").slice(0, 80);
+      if (subtitulo && sinAcentos(subtitulo).includes(sinAcentos(titulo))) titulo = series.map((x) => x.nombre).join(" vs ").slice(0, 80);
+      listas.push({ grafica: { titulo, ...(subtitulo ? { subtitulo } : {}), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
       return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." };
     }
     case "mercado_acciones": {
