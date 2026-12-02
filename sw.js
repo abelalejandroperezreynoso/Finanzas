@@ -2,7 +2,7 @@
 // worker, rellena la caché con los archivos frescos y tira la anterior. Súbela cada vez que cambies
 // alguno de los archivos de abajo; si no, los teléfonos que ya tengan la app instalada seguirán
 // arrancando con la copia guardada hasta que algo más los obligue a mirar la red.
-const CACHE_NAME = 'gastos-app-v445';
+const CACHE_NAME = 'gastos-app-v446';
 
 // Los logos de las empresas viven en su propia caché, que no se borra al subir de versión: no
 // cambian y no tiene sentido volver a bajarlos cada vez que se publica un cambio de la app.
@@ -32,7 +32,8 @@ const ASSETS_TO_CACHE = [
     './vendor/supabase-js.js',
     './vendor/chart.umd.min.js',
     './vendor/chartjs-chart-treemap.min.js',
-    './vendor/fullcalendar.global.min.js'
+    './vendor/fullcalendar.global.min.js',
+    './vendor/modern-screenshot.js'
 ];
 
 // pdf.js pesa casi dos megas y sólo se usa al auditar un estado de cuenta. No entra en la

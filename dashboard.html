@@ -242,6 +242,11 @@
         #sec-asistente .chat-menu button, #sec-asistente .chat-menu button:hover { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
             margin: 0; padding: 13px 16px; background: transparent; color: #141413; border: none; border-radius: 0; font-size: 16px; font-weight: 400; text-align: left; }
         #sec-asistente .chat-menu button:active { background: rgba(20, 20, 19, 0.06); }
+        #sec-asistente .chat-menu button + button { border-top: 0.5px solid #e4e1d8; }
+        /* Copia de la conversación para la imagen: fuera de la pantalla, con todo su alto y sin el hueco del pie */
+        #sec-asistente .chat-mensajes.chat-captura { position: fixed; left: -10000px; top: 0; height: auto; max-height: none; overflow: visible;
+            flex: none; margin: 0; padding: 20px; box-sizing: border-box; background: #faf9f5; }
+        #sec-asistente .chat-mensajes.chat-captura::after { display: none; }
         @keyframes chatMenuAbre { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
         #sec-asistente .chat-aviso-copiado { position: absolute; top: calc(66px + env(safe-area-inset-top)); left: 50%; z-index: 4; transform: translate(-50%, -6px);
             padding: 8px 14px; border-radius: 999px; background: #3d3d3a; color: #fff; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; white-space: nowrap; }
@@ -2595,6 +2600,10 @@
                     <button type="button" role="menuitem" onclick="copiarConversacionAsistente()">
                         <span>Copiar conversación</span>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"></rect><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"></path></svg>
+                    </button>
+                    <button type="button" role="menuitem" onclick="copiarImagenConversacionAsistente()">
+                        <span>Copiar como imagen</span>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M20.5 15.5l-4.5-4.5-8 8"></path></svg>
                     </button>
                 </div>
             </div>
@@ -21833,6 +21842,89 @@
                                 aviso.classList.add('visible');
                                 clearTimeout(copiarConversacionAsistente.t);
                                 copiarConversacionAsistente.t = setTimeout(() => aviso.classList.remove('visible'), 1600);
+                            }
+
+                            // La conversación como imagen, tal como se ve (gráficas y tarjetas incluidas), para pegarla
+                            // en otro chat. Se arma con una copia de los mensajes fuera de la pantalla, con todo su alto.
+                            function cargarCapturaPantalla() {
+                                if (window.modernScreenshot) return Promise.resolve(window.modernScreenshot);
+                                return new Promise((resolver, fallar) => {
+                                    const script = document.createElement('script');
+                                    script.src = 'vendor/modern-screenshot.js';
+                                    script.onload = () => window.modernScreenshot ? resolver(window.modernScreenshot) : fallar(new Error('sin librería'));
+                                    script.onerror = () => fallar(new Error('no cargó'));
+                                    document.head.appendChild(script);
+                                });
+                            }
+                            async function imagenConversacionAsistente() {
+                                const caja = document.getElementById('chatMensajes');
+                                const libreria = await cargarCapturaPantalla();
+                                const copia = document.createElement('div');
+                                copia.className = 'chat-mensajes chat-captura';
+                                copia.innerHTML = caja.innerHTML;
+                                // Los puntos de "escribiendo" no son parte de la conversación
+                                copia.querySelectorAll('.chat-escribiendo').forEach(n => n.remove());
+                                const ancho = caja.clientWidth;
+                                copia.style.width = ancho + 'px';
+                                caja.parentNode.appendChild(copia);
+                                try {
+                                    // Safari no dibuja un lienzo de más de ~16.7 millones de píxeles: en una conversación
+                                    // muy larga se queda lo más reciente
+                                    const MAX_PIXELES = 16e6;
+                                    while (copia.children.length > 1 && copia.scrollHeight * ancho > MAX_PIXELES) copia.firstElementChild.remove();
+                                    const alto = copia.scrollHeight;
+                                    const escala = Math.max(1, Math.min(2, Math.sqrt(MAX_PIXELES / (ancho * alto))));
+                                    return await libreria.domToBlob(copia, { width: ancho, height: alto, scale: escala, backgroundColor: '#faf9f5', type: 'image/png' });
+                                } finally {
+                                    copia.remove();
+                                }
+                            }
+                            async function copiarImagenConversacionAsistente() {
+                                cerrarMenuChat();
+                                const caja = document.getElementById('chatMensajes');
+                                if (!caja || !chatUi.length) return;
+                                const avisar = (texto, fijo) => {
+                                    const aviso = document.getElementById('chatAvisoCopiado');
+                                    if (!aviso) return;
+                                    aviso.textContent = texto;
+                                    aviso.classList.add('visible');
+                                    clearTimeout(copiarConversacionAsistente.t);
+                                    if (!fijo) copiarConversacionAsistente.t = setTimeout(() => aviso.classList.remove('visible'), 1600);
+                                };
+                                avisar('Preparando imagen…', true);
+                                // El portapapeles de iOS sólo acepta la imagen si se pide en el mismo toque: va la promesa
+                                // y no la imagen ya hecha
+                                const promesa = imagenConversacionAsistente();
+                                promesa.catch(() => {});
+                                try {
+                                    if (!navigator.clipboard || !window.ClipboardItem) throw new Error('sin portapapeles');
+                                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': promesa })]);
+                                    avisar('Imagen copiada');
+                                    return;
+                                } catch (e) { /* abajo se intenta compartir o descargar */ }
+                                try {
+                                    const blob = await promesa;
+                                    const archivo = new File([blob], 'conversacion.png', { type: 'image/png' });
+                                    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+                                        try {
+                                            await navigator.share({ files: [archivo] });
+                                            avisar('Imagen lista');
+                                            return;
+                                        } catch (e) {
+                                            if (e && e.name === 'AbortError') { avisar('Cancelado'); return; }
+                                        }
+                                    }
+                                    const enlace = document.createElement('a');
+                                    enlace.href = URL.createObjectURL(blob);
+                                    enlace.download = 'conversacion.png';
+                                    document.body.appendChild(enlace);
+                                    enlace.click();
+                                    enlace.remove();
+                                    setTimeout(() => URL.revokeObjectURL(enlace.href), 10000);
+                                    avisar('Imagen descargada');
+                                } catch (e) {
+                                    avisar('No se pudo crear la imagen');
+                                }
                             }
 
                             function actualizarBotonEnviarAsistente() {

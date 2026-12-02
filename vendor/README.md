@@ -18,11 +18,15 @@ el navegador no pida un `.map` que no está.
 | `chart.umd.min.js` | `chart.js` (`dist/chart.umd.min.js`) | 4.5.1 |
 | `chartjs-chart-treemap.min.js` | `chartjs-chart-treemap` (`dist/chartjs-chart-treemap.min.js`) | 4.2.0 |
 | `fullcalendar.global.min.js` | `fullcalendar` (`index.global.min.js`) | 6.1.10 |
+| `modern-screenshot.js` | `modern-screenshot` (`dist/index.js`) | 4.7.0 |
 | `pdf.min.mjs` | `pdfjs-dist` (`build/pdf.min.mjs`) | 4.10.38 |
 | `pdf.worker.min.mjs` | `pdfjs-dist` (`build/pdf.worker.min.mjs`) | 4.10.38 |
 
 `pdf.js` sólo se usa al auditar un estado de cuenta y pesa casi dos megas, así que no entra en la
 precarga del service worker: se guarda solo la primera vez que se audita.
+
+`modern-screenshot` sólo se carga al tocar "Copiar como imagen" en el chat del asistente (pesa 29 KB y sí
+va en la precarga, para que funcione sin internet).
 
 ## Cómo actualizarlas
 
