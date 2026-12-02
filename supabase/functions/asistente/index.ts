@@ -2128,7 +2128,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         nota = frase > 60 ? corte.slice(0, frase + 1) : `${corte.slice(0, corte.lastIndexOf(" "))}…`;
       }
       listas.push({ grafica: { titulo: String(entrada.titulo ?? "Gráfica").slice(0, 80), tipo, formato, etiquetas, series, ...(nota ? { nota } : {}) } });
-      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante." };
+      return { texto: "La gráfica ya se ve en una tarjeta. No repitas sus números ni su nota en el texto: si acaso, una o dos frases con lo más importante, que digan justo lo que cuenta la gráfica (si es por semana, \"días con registro de cada semana\", no \"cuántas semanas\"). Si quieres ofrecer otra versión (otra medida u otro periodo), hazlo con preguntar_al_usuario, no en el texto." };
     }
     case "mercado_acciones": {
       // Datos de Finnhub (el plan gratuito: cotización, métricas, analistas, reportes y noticias). Sin esto
