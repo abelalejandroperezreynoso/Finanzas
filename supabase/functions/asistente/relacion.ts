@@ -101,18 +101,18 @@ export function relacionSalud(opciones: {
   }
   const pct = (g: typeof grupos.sin) => g.dias ? redondear((g.conY / g.dias) * 100, 1) : null;
   const intensidad = (g: typeof grupos.sin) => g.int.length ? redondear(g.int.reduce((a, b) => a + b, 0) / g.int.length, 1) : null;
-  // ¿El día siguiente a X es distinto de los días sin X? Prueba de dos proporciones
-  let lecturaDias: string;
-  const a = grupos.despues, b = grupos.sin;
-  if (a.dias < 5 || b.dias < 5) lecturaDias = `Muy pocos días para comparar el día después de ${nombreX} con los días sin ${nombreX}.`;
-  else {
-    const p1 = a.conY / a.dias, p2 = b.conY / b.dias, p = (a.conY + b.conY) / (a.dias + b.dias);
-    const ee = Math.sqrt(p * (1 - p) * (1 / a.dias + 1 / b.dias));
+  // El mismo día y el día siguiente a X, cada uno contra los días sin X (prueba de dos proporciones)
+  const comparar = (g: typeof grupos.sin, cuando: string) => {
+    const b = grupos.sin;
+    if (g.dias < 5 || b.dias < 5) return `${cuando}: muy pocos días para comparar.`;
+    const p1 = g.conY / g.dias, p2 = b.conY / b.dias, p = (g.conY + b.conY) / (g.dias + b.dias);
+    const ee = Math.sqrt(p * (1 - p) * (1 / g.dias + 1 / b.dias));
     const pDif = ee > 0 ? pDosColas((p1 - p2) / ee) : 1;
     const dif = Math.round((p1 - p2) * 100);
-    lecturaDias = Math.abs(dif) < 3 ? `El día después de ${nombreX} hubo ${nombreY} casi igual de seguido que en los días sin ${nombreX} (${pct(a)} % contra ${pct(b)} %).`
-      : `El día después de ${nombreX} hubo ${nombreY} ${dif < 0 ? "menos" : "más"} seguido que en los días sin ${nombreX}: ${pct(a)} % contra ${pct(b)} % (${dif > 0 ? "+" : "−"}${Math.abs(dif)} puntos)${pDif < 0.05 ? "; la diferencia es clara" : "; puede ser casualidad"}.`;
-  }
+    return Math.abs(dif) < 3 ? `${cuando}: casi igual que sin ${nombreX} (${pct(g)} % contra ${pct(b)} %).`
+      : `${cuando}: ${dif < 0 ? "menos" : "más"} ${nombreY} que sin ${nombreX}, ${pct(g)} % contra ${pct(b)} % (${dif > 0 ? "+" : "−"}${Math.abs(dif)} puntos)${pDif < 0.05 ? "; la diferencia es clara" : "; puede ser casualidad"}.`;
+  };
+  const lecturaDias = `${comparar(grupos.mismo, `El mismo día que ${nombreX}`)} ${comparar(grupos.despues, `El día después`)}`;
 
   return {
     semanas: { n, r: r === null ? null : redondear(r), p: pR === null ? null : redondear(pR, 3), pendiente: redondear(pendiente, 3), ordenada: redondear(ordenada, 3), puntos, lectura: lecturaSemanas, queY },
@@ -120,7 +120,7 @@ export function relacionSalud(opciones: {
       grupos: [
         { etiqueta: `Mismo día con ${nombreX}`, pct: pct(grupos.mismo), dias: grupos.mismo.dias, intensidad: intensidad(grupos.mismo) },
         { etiqueta: `Día después de ${nombreX}`, pct: pct(grupos.despues), dias: grupos.despues.dias, intensidad: intensidad(grupos.despues) },
-        { etiqueta: `Días sin ${nombreX}`, pct: pct(grupos.sin), dias: grupos.sin.dias, intensidad: intensidad(grupos.sin) },
+        { etiqueta: `Sin ${nombreX} ese día ni el anterior`, pct: pct(grupos.sin), dias: grupos.sin.dias, intensidad: intensidad(grupos.sin) },
       ],
       lectura: lecturaDias,
     },

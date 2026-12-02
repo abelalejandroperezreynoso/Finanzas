@@ -1241,6 +1241,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // viejas insertaban los datos tal cual y un campo de más hacía fallar el registro)
 // conListas: la app sabe pintar la tarjeta de mostrar_movimientos (las viejas no la ven)
 // conGraficas: la app sabe dibujar la tarjeta de mostrar_grafica
+// conDispersion: la app sabe dibujar la gráfica de puntos (relacion_salud)
 // conInversion: la app sabe aplicar propuestas de inversión
 // conAltas: la app sabe crear cuentas y categorías propuestas y cambiar el saldo inicial
 // conPorNombre: la app sabe registrar un movimiento en una categoría propuesta que aún no existe
@@ -1259,7 +1260,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // los ajustes del teléfono) o no_disponible (en iPhone, la app no se abrió desde la pantalla de inicio)
 // telefonosConAvisos: cuántos teléfonos del usuario los tienen activados (éste incluido)
 // recurrentes: las recurrencias que la app ya detectó (pantalla Recurrentes), con sus próximas fechas
-type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
+type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
 const ESTADOS_AVISOS = ["activos", "apagados", "negados", "no_disponible"];
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 function limpiarRecurrentes(lista: unknown): Json[] | undefined {
@@ -2192,6 +2193,9 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const catY = catalogo.categorias.find((c: Json) => String(c.id) === String(entrada.categoria_y));
       if (!catX || !catY) return { texto: "No encontré esas categorías.", error: true };
       if (String(catX.id) === String(catY.id)) return { texto: "Son la misma categoría: elige dos distintas.", error: true };
+      // Sólo Salud: una inversión o un gasto no se registra como algo que pasa ese día
+      const noSalud = [catX, catY].filter((c: Json) => c.tipo !== "salud");
+      if (noSalud.length) return { texto: `${noSalud.map((c: Json) => c.nombre).join(" y ")} no ${noSalud.length > 1 ? "son categorías" : "es categoría"} de Salud: revisa los ids en la lista de categorías.`, error: true };
       const medidaY = entrada.medida_y === "intensidad" && ["intensidad", "valor"].includes(String(catY.medida_salud)) ? "intensidad" : "dias";
       const leer = async (id: unknown) => {
         const filas: RegistroSalud[] = [];
@@ -2219,7 +2223,8 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const periodoTxt = `${corta(desde, desde.slice(0, 4) !== hasta.slice(0, 4))} – ${corta(hasta, true)}`;
       const titulo = `${catX.nombre} y ${catY.nombre}`.slice(0, 80);
       if (zona.conGraficas) {
-        listas.push({ grafica: {
+        // La gráfica de puntos sólo a la app que sabe dibujarla (una anterior pintaba la tarjeta vacía)
+        if (zona.conDispersion) listas.push({ grafica: {
           titulo, subtitulo: `Cada punto es una semana · ${res.semanas.n} semanas · ${periodoTxt}`, tipo: "dispersion", formato: "numero",
           ejes: { x: `Días con ${catX.nombre}`, y: medidaY === "intensidad" ? `Intensidad de ${catY.nombre}` : `Días con ${catY.nombre}` },
           puntos: res.semanas.puntos, ...(res.semanas.r !== null ? { tendencia: { pendiente: res.semanas.pendiente, ordenada: res.semanas.ordenada } } : {}),
@@ -2237,7 +2242,8 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         dia_por_dia: { grupos: res.dias.grupos.map((g) => ({ grupo: g.etiqueta, dias: g.dias, pct_con_y: g.pct, intensidad_promedio_y: g.intensidad })), lectura: res.dias.lectura },
       };
       return { texto: (zona.conGraficas
-        ? "Las dos tarjetas ya se ven (puntos por semana y barras día por día), cada una con su lectura abajo. No repitas sus números: di en una o dos frases qué dicen juntas y, una vez, que una relación no prueba que una cause la otra.\n"
+        ? (zona.conDispersion ? "Las dos tarjetas ya se ven (puntos por semana y barras día por día), cada una con su lectura abajo." : "Se ve la tarjeta de barras día por día; esta versión de la app no dibuja la de puntos: dile la lectura por semana en una frase y que actualice la app para ver la gráfica.")
+          + " No repitas los porcentajes: di en una o dos frases qué dicen las lecturas (sólo lo que traen; no afirmes nada que no digan) y, una vez, que una relación no prueba que una cause la otra.\n"
         : "Esta versión de la app no dibuja gráficas: cuéntale las dos lecturas en pocas palabras.\n") + JSON.stringify(datos) };
     }
     case "mercado_acciones": {
@@ -5559,7 +5565,7 @@ Deno.serve(async (req) => {
     const historial: Json[] = Array.isArray(entrada.mensajes) ? entrada.mensajes : [];
     if (historial.length === 0) return responder({ error: "No hay mensaje." }, 400);
 
-    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
+    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
     const hoy = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
     const nuevos: Json[] = [];
     const propuestas: Json[] = [];
