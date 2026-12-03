@@ -20982,11 +20982,11 @@
                                     };
                                     // Alimentación anotada a medias hoy, ayer o antier: recuerda la comida que falta (hoy, cuando
                                     // ya pasó su hora). "Todavía no" deja la comida sin anotar; "Nada" la anota como "nada".
-                                    // Antes del 3 dic. 2026 una comida sin anotar era una que no hubo: esos días no se revisan
+                                    // Antes del 2 dic. 2026 una comida sin anotar era una que no hubo: esos días no se revisan
                                     if (esCategoriaComidas(c)) {
                                         const antier = diaLocal(new Date(hoyDate.getTime() - 2 * diaMs));
                                         const HORA_COMIDA = [12, 18, 21];
-                                        [hoy, ayer, antier].filter(d => d >= '2026-12-03' && tiene.has(d)).forEach(d => {
+                                        [hoy, ayer, antier].filter(d => d >= '2026-12-02' && tiene.has(d)).forEach(d => {
                                             const previo = comidasDelDia(c.id, d);
                                             if (!previo || /^no hubo|^no comi/i.test(normRegistro(previo.descripcion))) return;
                                             const faltan = COMIDAS_REGISTRO.map((_, i) => i).filter(i => !previo.partes[i] && (d < hoy || hoyDate.getHours() >= HORA_COMIDA[i]));
