@@ -62,12 +62,15 @@ export function limpiarReceta(entrada: Record<string, unknown>): { receta: Recet
   return { receta, destinos: [...new Set(Object.values(receta).filter(Boolean))] };
 }
 
+// Sin las que al redondear quedan en 0% (Países Bajos con 0.03% de las ventas de ASML)
+const sinCeros = (pesos: Pesos): Pesos => Object.fromEntries(Object.entries(pesos).filter(([, n]) => n > 0));
+
 // Aplica la receta a las ventas por región: la misma suma que los subsectores
 // (sin las que quedan en 0%: un país de 0.02% no es una región de la empresa)
 export function calcularRegiones(seg: Segmentos, receta: Receta) {
   const res = calcularPesos(seg, receta, [...new Set(Object.values(receta).filter(Boolean))]);
   if (!res.ok) return res;
-  const pesos = aCien(Object.fromEntries(Object.entries(res.pesos).filter(([, n]) => n > 0)));
+  const pesos = sinCeros(aCien(Object.fromEntries(Object.entries(res.pesos).filter(([, n]) => n > 0))));
   return { ...res, pesos, sinVentas: [] };
 }
 
@@ -82,7 +85,7 @@ export function pesosAMano(entrada: Record<string, unknown>): { pesos: Pesos } |
   const mapa = canonicas(Object.keys(crudos));
   const juntos: Record<string, number> = {};
   for (const [k, n] of Object.entries(crudos)) juntos[mapa[k]] = (juntos[mapa[k]] ?? 0) + n;
-  const pesos = aCien(Object.fromEntries(Object.entries(juntos).filter(([, n]) => n > 0)));
+  const pesos = sinCeros(aCien(Object.fromEntries(Object.entries(juntos).filter(([, n]) => n > 0))));
   return Object.keys(pesos).length ? { pesos } : { error: "Los porcentajes suman 0." };
 }
 
@@ -93,7 +96,7 @@ const datosDe = (c: Json) => c?.pesos_regiones && typeof c.pesos_regiones === "o
 export function textoRegiones(c: Json): string | null {
   const pr = datosDe(c);
   if (!pr) return null;
-  const lista = Object.entries(pr.pesos as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}%`).join(", ");
+  const lista = Object.entries(pr.pesos as Record<string, number>).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}%`).join(", ");
   if (!lista) return null;
   const origen = pr.error ? ` [NO SE PUDIERON ACTUALIZAR: ${pr.error}]`
     : pr.origen === "segmentos" ? ` [según ventas ${pr.anio ?? ""}, se actualizan solas${pr.cobertura ? `; OJO: cubren sólo ${pr.cobertura}% de sus ventas` : ""}]` : " [a mano]";
@@ -146,7 +149,7 @@ export function listadoRegiones(empresas: Json[], conPrompt = false, reportes: R
     const reporte = ticker && hoy ? textoReportes(reportes[ticker], hoy) : "";
     const titulo = `${limpio(c?.nombre)}${ticker ? ` (${ticker})` : ""}${fuente ? ` · ${fuente}` : ""}${reporte ? ` · ${reporte}` : ""}`;
     const pesos: Pesos = pr ? pr.pesos : {};
-    const lineas = Object.keys(pesos).sort((a, b) => pesos[b] - pesos[a]).map((r) => `${r.split(SEPARADOR).join(" - ")} ${pesos[r]}%`);
+    const lineas = Object.keys(pesos).filter((r) => pesos[r] > 0).sort((a, b) => pesos[b] - pesos[a]).map((r) => `${r.split(SEPARADOR).join(" - ")} ${pesos[r]}%`);
     return [titulo, ...lineas].join("\n");
   }).join("\n\n");
 }
