@@ -20980,30 +20980,34 @@
                                         // Cómo sigues va antes que los hábitos
                                         if (seguimiento) pendSalud.unshift(aviso); else pendSalud.push(aviso);
                                     };
-                                    // Alimentación ya anotada hoy a medias: recuerda la comida que falta cuando ya pasó su hora
-                                    // ("Todavía no" deja la comida sin anotar; "Nada" la anota como "nada")
-                                    if (esCategoriaComidas(c) && tiene.has(hoy)) {
-                                        const previo = comidasDelDia(c.id, hoy);
-                                        if (!previo || /^no hubo|^no comi/i.test(normRegistro(previo.descripcion))) return;
+                                    // Alimentación anotada a medias hoy, ayer o antier: recuerda la comida que falta (hoy, cuando
+                                    // ya pasó su hora). "Todavía no" deja la comida sin anotar; "Nada" la anota como "nada".
+                                    // Antes del 3 dic. 2026 una comida sin anotar era una que no hubo: esos días no se revisan
+                                    if (esCategoriaComidas(c)) {
+                                        const antier = diaLocal(new Date(hoyDate.getTime() - 2 * diaMs));
                                         const HORA_COMIDA = [12, 18, 21];
-                                        const faltan = COMIDAS_REGISTRO.map(([n], i) => i).filter(i => !previo.partes[i] && hoyDate.getHours() >= HORA_COMIDA[i]);
-                                        if (!faltan.length) return;
-                                        const nombres = faltan.map(i => `la ${COMIDAS_REGISTRO[i][0].toLowerCase()}`);
-                                        const clave = `salud2:${c.id}:${hoy}:${faltan.join('')}`;
-                                        if (!vigente(clave)) return;
-                                        const anotadas = COMIDAS_REGISTRO.filter((_, i) => previo.partes[i] && !NADA_COMIDA.test(previo.partes[i])).map(([n]) => n.toLowerCase());
-                                        // "No comí": cada comida que falta queda como "nada", sin pasar por la IA
-                                        const partes = previo.partes.map((t, i) => faltan.includes(i) ? 'nada' : t);
-                                        const descripcion = COMIDAS_REGISTRO.map(([n], i) => partes[i] ? `${n}: ${partes[i]}` : '').filter(Boolean).join('. ');
-                                        pendSalud.push({
-                                            clave, categoria_id: c.id, salud: true, etiqueta: 'Salud',
-                                            texto: `Te falta anotar ${nombres.join(' y ')} en ${c.nombre}.`,
-                                            detalle: anotadas.length ? `Ya anotaste: ${anotadas.join(' y ')}.` : '',
-                                            registrar: { categoria_id: c.id, dia: hoy },
-                                            primario: { texto: 'Registrar', mensaje: `Quiero completar ${c.nombre} de hoy.` },
-                                            secundario: { texto: 'No comí', completarComidas: { id: previo.id, descripcion } }
+                                        [hoy, ayer, antier].filter(d => d >= '2026-12-03' && tiene.has(d)).forEach(d => {
+                                            const previo = comidasDelDia(c.id, d);
+                                            if (!previo || /^no hubo|^no comi/i.test(normRegistro(previo.descripcion))) return;
+                                            const faltan = COMIDAS_REGISTRO.map((_, i) => i).filter(i => !previo.partes[i] && (d < hoy || hoyDate.getHours() >= HORA_COMIDA[i]));
+                                            if (!faltan.length) return;
+                                            const clave = `salud2:${c.id}:${d}:${faltan.join('')}`;
+                                            if (!vigente(clave)) return;
+                                            const nombres = faltan.map(i => `la ${COMIDAS_REGISTRO[i][0].toLowerCase()}`).join(' y ');
+                                            const anotadas = COMIDAS_REGISTRO.filter((_, i) => previo.partes[i] && !NADA_COMIDA.test(previo.partes[i])).map(([n]) => n.toLowerCase());
+                                            // "No comí": cada comida que falta queda como "nada", sin pasar por la IA
+                                            const partes = previo.partes.map((t, i) => faltan.includes(i) ? 'nada' : t);
+                                            const descripcion = COMIDAS_REGISTRO.map(([n], i) => partes[i] ? `${n}: ${partes[i]}` : '').filter(Boolean).join('. ');
+                                            const cuando = d === hoy ? 'hoy' : d === ayer ? 'ayer' : 'antier';
+                                            pendSalud.push({
+                                                clave, categoria_id: c.id, salud: true, etiqueta: 'Salud',
+                                                texto: d === hoy ? `Te falta anotar ${nombres} en ${c.nombre}.` : `${conMayuscula(cuando)} te faltó anotar ${nombres} en ${c.nombre}.`,
+                                                detalle: anotadas.length ? `Ya anotaste: ${anotadas.join(' y ')}.` : '',
+                                                registrar: { categoria_id: c.id, dia: d },
+                                                primario: { texto: 'Registrar', mensaje: `Quiero completar ${c.nombre} de ${cuando}.` },
+                                                secundario: { texto: 'No comí', completarComidas: { id: previo.id, descripcion } }
+                                            });
                                         });
-                                        return;
                                     }
                                     // Una enfermedad no se agenda: no "toca" cada tantos días ni a diario (la diarrea salía
                                     // como "tocaba el 7 nov." por ir cada 2 días). Sólo se le pregunta cómo sigues, abajo,
