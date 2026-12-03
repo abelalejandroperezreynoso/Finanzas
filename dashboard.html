@@ -20438,7 +20438,14 @@
                                     seguir = data.continuar === true;
                                     // El plan que armó o actualizó (o null si ya no hace falta)
                                     if ('plan' in data) guardarPlanIa(data.plan);
-                                    if (data.texto) chatUi.push({ rol: 'asistente', texto: data.texto });
+                                    // Si abajo viene la tarjeta de preguntas, una pregunta suelta al final del texto la repite
+                                    // ("¿Cuánta agua tomaste hoy?" y luego la tarjeta con lo mismo): se quita
+                                    let textoIa = data.texto || '';
+                                    if (textoIa && data.preguntas && Array.isArray(data.preguntas.preguntas) && data.preguntas.preguntas.length) {
+                                        const parrafos = textoIa.trim().split(/\n\s*\n/);
+                                        if (parrafos.length > 1 && /[?¿]/.test(parrafos[parrafos.length - 1]) && /\?\s*$/.test(parrafos[parrafos.length - 1])) textoIa = parrafos.slice(0, -1).join('\n\n');
+                                    }
+                                    if (textoIa) chatUi.push({ rol: 'asistente', texto: textoIa });
                                     (data.listas || []).forEach(l => chatUi.push(l.grafica ? { rol: 'grafica', ...l.grafica } : { rol: 'movimientos', titulo: l.titulo, movimientos: l.movimientos || [] }));
                                     (data.memoria || []).forEach(n => chatUi.push({ rol: 'memoria', texto: `${n.accion === 'corregida' ? 'Actualicé' : 'Recordé'}: ${n.nota}` }));
                                     (data.propuestas || []).forEach(p => {
