@@ -167,6 +167,8 @@ Reglas para el SQL:
   cada uno, y categorías o cuentas completas con todos sus movimientos: al tocar Borrar, la app
   vuelve a contar lo que se va y pide otra confirmación con cuántas categorías y movimientos son.
   Nunca su memoria.
+  Con dos o más tarjetas pendientes, el chat pone "Confirmar todas" abajo de la última: las guarda en orden (las de
+  borrar no entran, van una por una) y refresca una vez al final.
 - Excepción: su memoria (`memoria_ia`, notas sobre el usuario) la guarda y corrige
   sola, sin confirmar; no puede borrarla. El usuario la ve y borra en Configuración. La app
   también anota ahí cuando el usuario cancela la propuesta de un hábito de Salud, para que no se

@@ -360,6 +360,9 @@
         .chat-propuesta .acciones { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
         .chat-propuesta .acciones button { flex: 0 0 auto; width: auto; margin: 0; padding: 10px 20px; border-radius: 999px; font-weight: 600; font-size: 0.92em; }
         .chat-propuesta .estado { margin-top: 10px; font-size: 0.88em; font-weight: 600; }
+        .chat-confirmar-todas { align-self: stretch; display: flex; justify-content: center; }
+        .chat-confirmar-todas button, .chat-confirmar-todas button:hover { width: auto; margin: 0; padding: 12px 26px; border-radius: 999px; border: none;
+            background: #3d3d3a; color: #fff; font-weight: 600; font-size: 0.95em; }
         .chat-propuesta.reemplazada { padding: 12px 18px; opacity: 0.6; }
         .chat-propuesta.reemplazada .titulo { margin-bottom: 0; text-decoration: line-through; }
         .chat-propuesta.reemplazada .estado { margin-top: 4px; color: #8a8880; font-weight: 500; }
@@ -20392,7 +20395,22 @@
                                     pintarPreguntasAsistente();
                                     return;
                                 }
+                                // Con varias tarjetas por confirmar, un botón para guardarlas todas (las de borrar, una por una)
+                                const confirmables = chatUi.map((m, i) => m.rol === 'propuesta' && m.estado === 'pendiente' && !/^borrar_/.test((m.propuesta || {}).tipo) ? i : -1).filter(i => i >= 0);
+                                const ultimaConfirmable = confirmables.length >= 2 && !confirmandoTodasPropuestas ? confirmables[confirmables.length - 1] : -1;
+                                const botonTodas = `<div class="chat-confirmar-todas"><button type="button" onclick="confirmarTodasPropuestas()">Confirmar todas (${confirmables.length})</button></div>`;
                                 caja.innerHTML = chatUi.map((m, i) => {
+                                    if (i === ultimaConfirmable) return tarjetaChatHtml(m, i) + botonTodas;
+                                    return tarjetaChatHtml(m, i);
+                                }).join('') + (chatEnviando ? '<div class="chat-escribiendo"><span></span><span></span><span></span></div>' : '');
+                                if (sinDesplazar === 'quieto') caja.scrollTop = posicion;
+                                else if (sinDesplazar) caja.scrollTop = caja.scrollHeight;
+                                else requestAnimationFrame(() => caja.scrollTo({ top: caja.scrollHeight, behavior: 'smooth' }));
+                            }
+
+                            // Una tarjeta del chat (mensaje, gráfica, propuesta…) como HTML
+                            function tarjetaChatHtml(m, i) {
+                                {
                                     if (m.rol === 'usuario') {
                                         const adj = (m.adjuntos || []).length ? `<div class="chat-usuario-adjuntos">${m.adjuntos.map(a => miniaturaAdjuntoHtml(a)).join('')}</div>` : '';
                                         const origen = m.origen ? `<div class="chat-origen"><b>${escaparHtml(m.origen.etiqueta)}</b> · ${escaparHtml(m.origen.texto)}</div>` : '';
@@ -20425,10 +20443,7 @@
                                         return `<div class="chat-propuesta"><div class="titulo">${escaparHtml(p.resumen || 'Cambio propuesto')}</div><div class="detalle">${detallePropuestaHtml(p)}</div>${pie}</div>`;
                                     }
                                     return '';
-                                }).join('') + (chatEnviando ? '<div class="chat-escribiendo"><span></span><span></span><span></span></div>' : '');
-                                if (sinDesplazar === 'quieto') caja.scrollTop = posicion;
-                                else if (sinDesplazar) caja.scrollTop = caja.scrollHeight;
-                                else requestAnimationFrame(() => caja.scrollTo({ top: caja.scrollHeight, behavior: 'smooth' }));
+                                }
                             }
 
                             // La propuesta pendiente más reciente sobre lo mismo: el mismo movimiento,
@@ -23051,6 +23066,29 @@
                             // cambio de zona lo pase de día
                             const fechaDeDiaLocal = (dia, hora) => new Date(`${dia}T${hora || '12:00'}:00`).toISOString();
 
+                            // Confirma en orden todas las tarjetas pendientes (menos las de borrar). Las que dependen de
+                            // otra que no se guardó se quedan pendientes, sin avisos de una en una; al final, un solo refresco.
+                            var confirmandoTodasPropuestas = false;
+                            async function confirmarTodasPropuestas() {
+                                if (confirmandoTodasPropuestas) return;
+                                const indices = chatUi.map((m, i) => m.rol === 'propuesta' && m.estado === 'pendiente' && !/^borrar_/.test((m.propuesta || {}).tipo) ? i : -1).filter(i => i >= 0);
+                                if (!indices.length) return;
+                                confirmandoTodasPropuestas = true;
+                                pintarChatAsistente('quieto');
+                                try {
+                                    for (const i of indices) {
+                                        if (chatUi[i] && chatUi[i].estado === 'pendiente') await decidirPropuestaAsistente(i, true);
+                                    }
+                                } finally {
+                                    confirmandoTodasPropuestas = false;
+                                }
+                                const quedan = indices.filter(i => chatUi[i] && chatUi[i].estado === 'pendiente').length;
+                                const fallaron = indices.filter(i => chatUi[i] && chatUi[i].estado === 'fallida').length;
+                                refrescarTodo().catch(e => console.warn('Refrescar tras el asistente', e));
+                                pintarChatAsistente(fallaron ? undefined : 'quieto');
+                                if (quedan) await alertaIos({ titulo: 'Faltan algunas', mensaje: `${quedan === 1 ? 'Una tarjeta depende' : `${quedan} tarjetas dependen`} de otra que no se guardó. Revísalas y confírmalas una por una.` });
+                            }
+
                             async function decidirPropuestaAsistente(indice, confirmar) {
                                 const m = chatUi[indice];
                                 if (!m || m.estado !== 'pendiente') return;
@@ -23331,7 +23369,7 @@
                                 if (res.falta) {
                                     m.estado = 'pendiente';
                                     pintarChatAsistente('quieto');
-                                    await alertaIos({ titulo: 'Falta un paso', mensaje: res.falta });
+                                    if (!confirmandoTodasPropuestas) await alertaIos({ titulo: 'Falta un paso', mensaje: res.falta });
                                     return;
                                 }
                                 if (res.error) {
@@ -23341,7 +23379,7 @@
                                     m.estado = 'aplicada';
                                     if (!pendienteEnCurso && !chatUi.some(x => x.rol === 'propuesta' && x.estado === 'pendiente')) ofrecerAlgoMas = true;
                                     chatApi.push({ role: 'user', content: contenidoConPendientes([{ type: 'text', text: `(Confirmé y se aplicó: ${p.resumen})` }]) });
-                                    refrescarTodo().catch(e => console.warn('Refrescar tras el asistente', e));
+                                    if (!confirmandoTodasPropuestas) refrescarTodo().catch(e => console.warn('Refrescar tras el asistente', e));
                                 }
                                 // Si falló, baja al aviso del error; si no, se queda donde estaba
                                 pintarChatAsistente(res.error ? undefined : 'quieto');
