@@ -20637,7 +20637,7 @@
                                     const estadoAvisos = await estadoAvisosTelefono();
                                     const { data, error } = await clienteSupabase.functions.invoke('asistente', {
                                         signal: controladorChat.signal,
-                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_regiones: true, con_seguir: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
+                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_regiones: true, con_seguir: true, con_bloques: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
                                     });
                                     if (error) {
                                         let cuerpo = {};
@@ -20656,7 +20656,10 @@
                                         if (parrafos.length > 1 && /[?¿]/.test(parrafos[parrafos.length - 1]) && /\?\s*$/.test(parrafos[parrafos.length - 1])) textoIa = parrafos.slice(0, -1).join('\n\n');
                                     }
                                     if (textoIa) chatUi.push({ rol: 'asistente', texto: textoIa });
-                                    (data.listas || []).forEach(l => chatUi.push(l.grafica ? { rol: 'grafica', ...l.grafica } : { rol: 'movimientos', titulo: l.titulo, movimientos: l.movimientos || [] }));
+                                    // Un listado para otra IA llega aparte, ya escrito: va en su bloque con botón Copiar
+                                    (data.listas || []).forEach(l => chatUi.push(l.grafica ? { rol: 'grafica', ...l.grafica }
+                                        : typeof l.bloque === 'string' ? { rol: 'asistente', texto: '```\n' + l.bloque + '\n```' }
+                                        : { rol: 'movimientos', titulo: l.titulo, movimientos: l.movimientos || [] }));
                                     (data.memoria || []).forEach(n => chatUi.push({ rol: 'memoria', texto: `${n.accion === 'corregida' ? 'Actualicé' : 'Recordé'}: ${n.nota}` }));
                                     (data.propuestas || []).forEach(p => {
                                         // La versión corregida sustituye a la tarjeta anterior que seguía sin confirmar

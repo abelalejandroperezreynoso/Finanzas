@@ -1312,7 +1312,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // los ajustes del teléfono) o no_disponible (en iPhone, la app no se abrió desde la pantalla de inicio)
 // telefonosConAvisos: cuántos teléfonos del usuario los tienen activados (éste incluido)
 // recurrentes: las recurrencias que la app ya detectó (pantalla Recurrentes), con sus próximas fechas
-type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conRegiones?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
+type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conRegiones?: boolean; conSeguir?: boolean; conBloques?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
 const ESTADOS_AVISOS = ["activos", "apagados", "negados", "no_disponible"];
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 function limpiarRecurrentes(lista: unknown): Json[] | undefined {
@@ -2029,6 +2029,18 @@ function proponerAvisos(zona: Zona, activar: boolean, propuestas: Json[]): { tex
 function notaSinAvisos(zona: Zona, que: string): string {
   if (!zona.conAvisos || zona.avisos === "activos" || (zona.telefonosConAvisos ?? 0) > 0) return "";
   return ` Ojo: sus avisos están apagados y sin ellos ${que} no le llega. Díselo en una línea y deja la tarjeta para activarlos con proponer_avisos (activar true).`;
+}
+
+// El listado para otra IA lo enseña la app abajo de la respuesta, con botón Copiar: es largo y el modelo
+// a veces decía "te lo dejé" sin copiarlo. Al modelo sólo le toca la línea de afuera.
+function respuestaListado(listas: Json[], listado: string, revisar: string[], noEstan: unknown[]): { texto: string } {
+  listas.push({ bloque: listado });
+  return {
+    texto: "La app ya le enseña el listado completo abajo de tu respuesta, en un bloque con botón Copiar: NO lo copies ni lo resumas. " +
+      "Tu respuesta es una línea corta: que lo copie con el botón y se lo pase a la otra IA, y que pegue aquí lo que le regrese." +
+      (noEstan.length ? ` Agrega que no encontraste ${noEstan.join(", ")} en sus inversiones.` : "") +
+      (revisar.length ? ` Luego esta línea, tal cual: "Por revisar: ${revisar.join("; ")}."` : ""),
+  };
 }
 
 async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zona, catalogo: Catalogo, nombre: string, entrada: Json, propuestas: Json[], memoria: Json[], listas: Json[] = [], extras: Json = {}): Promise<{ texto: string; error?: boolean }> {
@@ -3345,6 +3357,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       };
     }
     case "listado_regiones": {
+      const hoyL = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
       const todas = catalogo.categorias.filter((c: Json) => c.tipo === "inversion" && (c.ticker || c.pesos_regiones?.pesos))
         .sort((a: Json, b: Json) => String(a.nombre).localeCompare(String(b.nombre), "es"));
       if (!todas.length) return { texto: "El usuario no tiene empresas en sus inversiones." };
@@ -3355,11 +3368,13 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const noEstan = (Array.isArray(entrada.empresas) ? entrada.empresas : []).filter((x: unknown) => !todas.some((c: Json) => coincide(c, normal(x))));
       if (!empresas.length) return { texto: `No tiene esas empresas en sus inversiones (${noEstan.join(", ")}).` };
       const revisar = revisarListadoRegiones(empresas);
+      const listado = listadoRegiones(empresas, entrada.con_prompt === true, catalogo.reportes ?? {}, hoyL);
+      if (zona.conBloques) return respuestaListado(listas, listado, revisar, noEstan);
       return {
         texto: "Tu respuesta es exactamente el bloque de abajo, de ``` a ```, copiado tal cual (la app le pone botón Copiar)" +
           (revisar.length ? `, y después del bloque esta línea, tal cual: "Por revisar: ${revisar.join("; ")}."` : "; nada antes ni después.") +
           (noEstan.length ? ` Antes del bloque, en una línea: no encontraste ${noEstan.join(", ")} en sus inversiones.` : "") +
-          " Esta instrucción no va en tu respuesta.\n\n```\n" + listadoRegiones(empresas, entrada.con_prompt === true, catalogo.reportes ?? {}, fechaLocal(new Date().toISOString(), zona).slice(0, 10)) + "\n```",
+          " Esta instrucción no va en tu respuesta.\n\n```\n" + listado + "\n```",
       };
     }
     case "proponer_clasificacion_empresa": {
@@ -3489,6 +3504,10 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         ...Object.entries(porTicker).filter(([, n]) => n.length > 1).map(([t, n]) => `${n.join(" y ")}: repetida (${t})`),
         ...revisarListado(empresas),
       ];
+      if (zona.conBloques) {
+        const hoyS = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+        return respuestaListado(listas, listadoSectores(empresas, entrada.con_prompt === true, catalogo.reportes ?? {}, hoyS), revisar, noEstan);
+      }
       // La línea de afuera va ya escrita: la IA inventaba pendientes (Apple "sin porcentajes" con los de sus ventas).
       // El bloque también: sin cercas, la IA metía esta instrucción dentro y la otra IA la leía como parte del prompt
       return {
@@ -5832,7 +5851,7 @@ Deno.serve(async (req) => {
     const historial: Json[] = Array.isArray(entrada.mensajes) ? entrada.mensajes : [];
     if (historial.length === 0) return responder({ error: "No hay mensaje." }, 400);
 
-    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conRegiones: entrada.con_regiones === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
+    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conRegiones: entrada.con_regiones === true, conSeguir: entrada.con_seguir === true, conBloques: entrada.con_bloques === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
     const hoy = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
     const nuevos: Json[] = [];
     const propuestas: Json[] = [];
