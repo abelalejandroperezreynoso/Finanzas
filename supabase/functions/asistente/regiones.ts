@@ -111,21 +111,28 @@ function estado(c: Json): { fuente: string; revisar: string | null } {
 }
 
 export const CORRECCIONES_REGIONES = "Correcciones del listado de regiones";
-export const PROMPT_REGIONES = "Revisa una por una estas empresas. Para cada una dime si las regiones y porcentajes coinciden con sus " +
-  "ventas por región geográfica del último reporte anual (de dónde vienen sus ventas: dónde están sus clientes). Si algo está mal o desactualizado, " +
-  "explícame por qué en una o dos líneas.\n\n" +
-  "Usa el reporte anual más reciente de cada empresa (10-K o su informe anual), búscalo en internet si puedes. Si no puedes consultarlo, o " +
-  "lo que sabes es de un año fiscal anterior al que tengo, no cambies esa empresa: dime que no pudiste revisarla.\n\n" +
+export const PROMPT_REGIONES = "Necesito saber de qué regiones del mundo salen las ventas de cada una de estas empresas (dónde están sus clientes). " +
+  "Ve una por una:\n" +
+  "- Si dice \"sin regiones\", todavía no tengo nada: búscalas tú en su último reporte anual y dámelas completas. Son las más importantes.\n" +
+  "- Si ya trae regiones, revisa que coincidan con su último reporte anual; si algo está mal o desactualizado, explícame por qué en una o dos líneas.\n\n" +
+  "De dónde sacarlas: el reporte anual más reciente (10-K, 20-F, 40-F o su informe anual), en la nota de ventas por región o por país " +
+  "(\"revenue by geographic area\", \"disaggregation of revenue\") o, si la empresa se organiza por regiones, en sus segmentos. Búscalo en internet. " +
+  "Si una empresa vende sólo en su país (una aseguradora de salud de Estados Unidos, una eléctrica, una cadena de restaurantes local), ponla 100% en ese país. " +
+  "Un ETF: su exposición por país o región que publica la gestora (ponle \"a mano\"). Lo que no tiene ventas (oro, una materia prima) o una empresa que no cotiza " +
+  "y no publica reportes: dime que no aplica y no la pongas en el bloque. Si de verdad no encuentras el reporte, dime que no pudiste; " +
+  "si sólo encuentras uno de un año fiscal anterior al que ya tengo, no la cambies.\n\n" +
   "Formato: cada empresa empieza con su nombre, su ticker y de dónde salen los porcentajes (\"año fiscal\" y el año = de sus ventas por región " +
   "de ese año; \"a mano\" = los puse yo; \"sin regiones\" = todavía no tiene) y, si la hay, la fecha de su próximo reporte (T1 a T4 = trimestre de " +
   "su año fiscal; \"anual\" = el que trae sus ventas del año; ~ = aproximada): si su reporte anual ya salió y es más nuevo que el año " +
-  "fiscal que tengo, revisa con ése. Abajo va una línea por región: Región o Región - País y su porcentaje de las ventas.\n\n" +
+  "fiscal que tengo, usa ése. Abajo va una línea por región: Región o Región - País y su porcentaje de las ventas.\n\n" +
   `Las regiones son sólo éstas: ${REGIONES.join(", ")}. Dentro de una región va un país sólo si el reporte lo separa (Norteamérica - Estados Unidos, ` +
   `Asia-Pacífico - China); en una región con países, lo que no se separa va en "Región - ${SIN_DESGLOSE}". Américas, EMEA y Resto del mundo ` +
-  "sólo cuando la empresa no separa más (\"Other countries\" o \"International\" → Resto del mundo). No repartas a ojo lo que el reporte no separa.\n\n" +
+  "sólo cuando la empresa no separa más (\"Other countries\", \"International\" o \"Non-US\" → Resto del mundo). No repartas a ojo lo que el reporte no separa. " +
+  "Los porcentajes salen de las cifras del reporte (cada región entre el total) y suman 100.\n\n" +
   `Al final, en un solo bloque de código, dame las correcciones para pegarlas en mi app: la primera línea dice "${CORRECCIONES_REGIONES}" ` +
-  "y luego sólo las empresas que cambian (también las que no tenían regiones), completas y en el mismo formato (nombre, ticker y el año " +
-  "fiscal del reporte que usaste, como \"Empresa (TICKER) · año fiscal\" y el año; y una línea por región con su porcentaje). Sin explicaciones dentro del bloque.";
+  "y luego todas las que tenían \"sin regiones\" y encontraste, más las que cambian, completas y en el mismo formato (nombre, ticker y el año " +
+  "fiscal del reporte que usaste, como \"Empresa (TICKER) · año fiscal\" y el año, o \"· a mano\" en un ETF; y una línea por región con su porcentaje). " +
+  "Sin explicaciones dentro del bloque.";
 
 // El listado para copiar y pasárselo a otra IA:
 //   Apple (AAPL) · año fiscal 2025
