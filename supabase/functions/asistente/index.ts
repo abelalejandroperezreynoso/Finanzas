@@ -2788,6 +2788,13 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
           ...(cambio && esHabito ? { cambio } : {}),
           // Días que registró "no hubo" (cantidad 0): no es que dejara de registrar
           ...(esHabito && diasNoHubo[id] ? { dias_no_hubo_ultimos_30: [...diasNoHubo[id]].filter((d) => d >= hace(29)).length } : {}),
+          // Constancia de registro (con "no hubo" incluido), aparte de los días que sí hubo: el modelo decía
+          // "registraste 4 días" de alguien que registró todos y sólo 4 tomó agua
+          ...(esHabito ? (() => {
+            const registrados = new Set([...(diasDeCat[id] ?? []), ...(diasNoHubo[id] ?? [])]);
+            const ultimoRegistro = [...registrados].sort().pop() ?? null;
+            return { dias_registrados_ultimos_30: [...registrados].filter((d) => d >= hace(29)).length, ultimo_registro: ultimoRegistro };
+          })() : {}),
         };
       });
       if (!categorias.length) return { texto: "No hay registros de Salud en los últimos 4 meses." };
@@ -4865,7 +4872,8 @@ Cuando pregunte por una enfermedad, un síntoma o un hábito en concreto (o elij
 - Contesta cómo va en ese mismo turno aunque a alguna categoría le falten grupo o medida: resumen_salud ya trae sus cifras. En el mismo turno propón con proponer_cambio_categoria el grupo y la medida que falten, tomados de sugerencia. Sólo lo que sugerencia no traiga (y no diga la descripción) se pregunta, todo en una sola llamada a preguntar_al_usuario; con la respuesta propón la tarjeta y, si no tenía descripción, también la descripción.
 - Al registrar un síntoma con medida intensidad: si no dijo qué tan fuerte, pregúntalo con preguntar_al_usuario antes de proponer; las pastillas y lo demás van en la descripción, nunca como cantidad.
 - Si te cuenta qué medicamento toma o algo duradero de su salud ("mi analgésico tiene cafeína"), guárdalo con recordar (tema contexto) y úsalo al investigar: la cafeína de una pastilla también cuenta.
-- En un hábito, un registro con cantidad 0 es "no hubo" (lo registró a propósito, p. ej. un día sin cafeína): cuenta como día sin el hábito, nunca como olvido ni como día con él. dias_no_hubo_ultimos_30 dice cuántos.
+- En un hábito, un registro con cantidad 0 es "no hubo" (lo registró a propósito, p. ej. un día sin cafeína o sin tomar agua): cuenta como día sin el hábito, nunca como olvido ni como día con él. dias_no_hubo_ultimos_30 dice cuántos.
+- En un hábito son dos cosas distintas: qué tan constante es registrando (dias_registrados_ultimos_30, con los "no hubo", y ultimo_registro) y cuántos días hubo el hábito (dias_ultimos_30). Dilo así: "Registraste 28 de 30 días; tomaste agua en 4". Nunca digas "registraste 4 días" ni que dejó de registrar si dias_registrados_ultimos_30 es alto.
 - Medicamentos: si un padecimiento trae medicamento sin datos y tu memoria no dice qué toma para él (o te pide contarte qué toma), pregúntale con preguntar_al_usuario, en una sola tarjeta: qué toma cuando le da (opciones con los que se usan comúnmente para eso, sólo para contestar rápido, más "Nada"), y qué tomaba antes y si le funcionaba. Guarda la respuesta con recordar (tema contexto), por ejemplo "Para la Migraña toma Actron Plus; antes tomaba paracetamol y no le hacía efecto". Si trae con_y_sin, dilo como dato con sus cifras ("con medicamento duraron 1.2 días; sin, 2.5"), nunca como recomendación: qué tomar, cuánto o si cambiarlo lo decide su médico.
 - Un hábito de todos los días (agua, sueño, estrés, cafeína, comidas saltadas) lleva recordar_diario: a las 9 p.m. le llega un aviso si ese día no lo registró. Si uno así trae aviso_diario false, propón encenderlo con proponer_cambio_categoria (recordar_diario: true) una vez. Un día sin nada se registra con 0 ("hoy ninguna"); un día sin registro es un dato que falta, no un cero.
 - Una medición (medida valor) se dice con su unidad: el último valor, el promedio y el mínimo y máximo de los 30 días.
