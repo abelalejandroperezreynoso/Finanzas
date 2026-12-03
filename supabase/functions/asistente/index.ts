@@ -18,7 +18,8 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
-import { segmentosDeXbrl } from "./sec.ts";
+import { regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
+import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
 import { GICS, SUBINDUSTRIAS_GICS, sectorDeSubindustria } from "./gics.ts";
 import { type EmpresaDia, type Cotizacion, movimientoDelDia } from "./hoy.ts";
@@ -711,6 +712,44 @@ const HERRAMIENTAS: Json[] = [
     },
   },
   {
+    name: "listado_regiones",
+    description:
+      "El listado de sus empresas con sus regiones geográficas y porcentajes (de dónde salen sus ventas), ya escrito para copiarlo y pasárselo a otra IA que lo revise " +
+      "(nombre, ticker, de qué año de ventas salen o si son a mano, y una línea \"Región - País 40%\" por región). Úsala siempre que pida esa lista o ese listado de regiones. " +
+      "Si nombra sólo unas empresas, pásalas en empresas: el listado trae sólo ésas.",
+    input_schema: {
+      type: "object",
+      properties: {
+        con_prompt: { type: "boolean", description: "true: arriba del listado va el prompt para que la otra IA lo revise (qué revisar y cómo leer el formato)" },
+        empresas: { type: "array", items: { type: "string" }, description: "Sólo estas empresas, por ticker o nombre como las dijo; todas si se omite" },
+      },
+      required: ["con_prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "proponer_pesos_regiones",
+    description:
+      "Propone las regiones geográficas de UNA empresa y su porcentaje de las ventas (de dónde vienen sus ventas), según sus ventas por región del último año fiscal (FMP o su reporte a la SEC), en una sola tarjeta. " +
+      "Son las que agrupan el mapa de Inversiones por regiones, para ver la diversificación geográfica. Llámala primero sin receta: te devuelve sus ventas por región. " +
+      "Con receta (cada región del reporte a \"Región\" o \"Región › País\") los porcentajes se recalculan solos con cada reporte anual. " +
+      "Con pesos (en vez de receta) quedan fijos a mano: sólo si no hay ventas por región (ETFs, algunas extranjeras) o el usuario los da. NO lo aplica: el usuario lo confirmará.",
+    input_schema: {
+      type: "object",
+      properties: {
+        categoria_id: { type: "string" },
+        receta: { type: "object", additionalProperties: { type: "string" }, description: `Cada región del reporte, con su nombre exacto, a "Región" o "Región › País". Región: ${REGIONES.join(", ")}. País sólo si el reporte lo separa ("United States" → "Norteamérica › Estados Unidos", "Greater China" → "Asia-Pacífico › China"). "" sólo para una cifra que es la suma de otras` },
+        pesos: { type: "object", additionalProperties: { type: "number" }, description: "Sólo a mano: cada \"Región\" o \"Región › País\" con su porcentaje (se ajustan para sumar 100)" },
+        dejar_fuera: { type: "array", items: { type: "string" }, description: "Regiones del reporte que se quedan fuera aunque pesen 3% o más (nombre exacto): sólo si son la suma de otras o el usuario lo dijo" },
+        fuente: { type: "string", enum: ["fmp", "sec"], description: "De dónde salen: fmp o sec. Omítela salvo que la otra no dé lo que se pide; usa la misma en la llamada con receta" },
+        corrige_anterior: { type: "boolean", description: "true si es la versión corregida de una propuesta anterior que el usuario aún no confirmó" },
+        resumen: { type: "string" },
+      },
+      required: ["categoria_id", "resumen"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "proponer_clasificacion_empresa",
     description:
       "Propone cambiar la clasificación oficial GICS (sector y subindustria) de una o varias empresas del portafolio (columna clasificacion): es la que agrupa el mapa " +
@@ -1005,9 +1044,10 @@ function textoSectoresCategoria(c: Json): string {
     : ps.origen === "segmentos" ? ` [porcentajes según ventas ${ps.anio ?? ""}, se actualizan solos${ps.cobertura ? `; OJO: sus segmentos cubren sólo ${ps.cobertura}% de sus ventas, los porcentajes dejan fuera el resto: sugiérele ponerlos a mano` : ""}]` : " [porcentajes a mano]";
   return texto + origen;
 }
-const tablaCategorias = (k: Catalogo) => tabla(["id", "nombre", "tipo", "cuenta", "prioridad", "descripcion", "ticker", "sectores", "clasificacion", "reportes", "salud"],
+const tablaCategorias = (k: Catalogo) => tabla(["id", "nombre", "tipo", "cuenta", "prioridad", "descripcion", "ticker", "sectores", "regiones", "clasificacion", "reportes", "salud"],
   k.categorias.map((c: Json) => [c.id, k.etiqueta[String(c.id)], c.tipo, c.cuentas?.nombre ?? null, nombrePrioridad(c.prioridad), c.descripcion ?? null, c.ticker ?? null,
     c.tipo === "inversion" && Array.isArray(c.sectores) && c.sectores.length ? textoSectoresCategoria(c) : null,
+    c.tipo === "inversion" ? textoRegiones(c) : null,
     clasificacionDe(k, c),
     c.tipo === "inversion" && c.ticker ? textoReportes(k.reportes?.[String(c.ticker).trim().toUpperCase()], k.hoy ?? new Date().toISOString().slice(0, 10)) || null : null,
     c.tipo === "salud" ? `${c.grupo_salud ?? "grupo sin definir"}; mide ${c.medida_salud ?? "sin definir"}${c.medida_salud === "valor" && c.unidad_salud ? ` (${c.unidad_salud})` : ""}${c.recordar_diario ? "; aviso diario 9 p.m." : ""}` : null]));
@@ -1260,7 +1300,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // los ajustes del teléfono) o no_disponible (en iPhone, la app no se abrió desde la pantalla de inicio)
 // telefonosConAvisos: cuántos teléfonos del usuario los tienen activados (éste incluido)
 // recurrentes: las recurrencias que la app ya detectó (pantalla Recurrentes), con sus próximas fechas
-type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
+type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conRegiones?: boolean; conSeguir?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
 const ESTADOS_AVISOS = ["activos", "apagados", "negados", "no_disponible"];
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 function limpiarRecurrentes(lista: unknown): Json[] | undefined {
@@ -1363,16 +1403,17 @@ const cacheReportes = new Map<string, { t: number; d: Json }>();
 
 // Las ventas por segmento del último año fiscal de una empresa (FMP), o por qué no se pudieron leer.
 // limite: FMP dijo que se acabaron las consultas (no es un problema de la empresa: se reintenta después)
-async function segmentosFmp(sb: SupabaseClient, ticker: string): Promise<{ seg: Segmentos } | { error: string; limite?: boolean }> {
+// geo: las ventas por región geográfica (revenue-geographic-segmentation) en vez de por producto
+async function segmentosFmp(sb: SupabaseClient, ticker: string, geo = false): Promise<{ seg: Segmentos } | { error: string; limite?: boolean }> {
   const clave_fmp = await claveFmp(sb);
   if (!clave_fmp) return { error: FALTA_CLAVE_FMP };
   const t = String(ticker).trim().toUpperCase();
-  const clave = `productos:${t}`;
+  const clave = `${geo ? "geo" : "productos"}:${t}`;
   let d: Json = cacheReportes.get(clave);
   d = d && Date.now() - d.t < 12 * 3_600_000 ? d.d : null;
   if (!d) {
     // Lo que dijo FMP va en el error tal cual (recortado), para saber qué pasó sin adivinar
-    const url = `https://financialmodelingprep.com/stable/revenue-product-segmentation?symbol=${encodeURIComponent(t.replace(".", "-"))}&period=annual&apikey=${encodeURIComponent(clave_fmp)}`;
+    const url = `https://financialmodelingprep.com/stable/revenue-${geo ? "geographic" : "product"}-segmentation?symbol=${encodeURIComponent(t.replace(".", "-"))}&period=annual&apikey=${encodeURIComponent(clave_fmp)}`;
     let r: Response | null = null, fallo = "";
     for (let intento = 0; intento < 2 && !r; intento++) {
       try { r = await fetch(url, { signal: AbortSignal.timeout(15000) }); } catch (e) { fallo = `${(e as Error)?.name ?? "Error"}: ${(e as Error)?.message ?? ""}`.slice(0, 160); }
@@ -1384,13 +1425,13 @@ async function segmentosFmp(sb: SupabaseClient, ticker: string): Promise<{ seg: 
     if (r.status === 429) return { error: `FMP llegó a su límite de consultas (429: ${mensaje}).`, limite: true };
     if (r.status === 401) return { error: `La clave de FMP no es válida; revísala en Ajustes → Proveedores → FMP (401: ${mensaje}).` };
     if (r.status === 402 || r.status === 403 || /premium|subscription|plan|upgrade|restricted|not available/i.test(mensaje)) {
-      return { error: `El plan de FMP no incluye los segmentos de ${t} (${r.status}: ${mensaje}).` };
+      return { error: `El plan de FMP no incluye ${geo ? "las ventas por región" : "los segmentos"} de ${t} (${r.status}: ${mensaje}).` };
     }
     if (!r.ok || mensaje) return { error: `FMP no respondió bien con ${t} (${r.status}: ${mensaje}).` };
     cacheReportes.set(clave, { t: Date.now(), d });
   }
   const seg = ultimosSegmentos(d);
-  return seg ? { seg } : { error: `FMP no tiene las ventas por segmento de ${t}.` };
+  return seg ? { seg } : { error: `FMP no tiene las ventas por ${geo ? "región" : "segmento"} de ${t}.` };
 }
 // Las ventas totales del mismo año fiscal (estado de resultados de FMP), para ver qué parte cubren los segmentos.
 // null si no se pudieron leer: entonces no se avisa nada.
@@ -1693,10 +1734,36 @@ async function segmentosSec(ticker: string): Promise<{ seg: Segmentos & { total:
     const seg = segmentosDeXbrl(xml);
     const res = seg ? { seg } : { error: `No encontré las ventas de ${t} en su reporte a la SEC.` };
     cacheReportes.set(`sec:${t}`, { t: Date.now(), d: res });
+    // Del mismo reporte, sus ventas por región (para no bajarlo dos veces)
+    const geo = regionesDeXbrl(xml);
+    cacheReportes.set(`secgeo:${t}`, { t: Date.now(), d: geo ? { seg: geo } : { error: `Su reporte a la SEC no separa las ventas de ${t} por región.` } });
     return res;
   } catch (e) {
     return { error: `No se pudo leer su reporte en la SEC (${String((e as Error)?.message ?? e).slice(0, 120)}).` };
   }
+}
+// Las ventas por región de su reporte anual a la SEC (se leen junto con sus segmentos)
+async function regionesSec(ticker: string): Promise<{ seg: Segmentos & { total: number } } | { error: string }> {
+  const t = String(ticker).trim().toUpperCase();
+  const guardado = cacheReportes.get(`secgeo:${t}`);
+  if (guardado && Date.now() - guardado.t < 12 * 3_600_000) return guardado.d;
+  const s = await segmentosSec(t);
+  const geo = cacheReportes.get(`secgeo:${t}`);
+  return geo ? geo.d : "error" in s ? s : { error: `Su reporte a la SEC no separa las ventas de ${t} por región.` };
+}
+// Las ventas por región de una empresa: FMP y, si no las tiene, la SEC. Con fuente, sólo ésa
+async function regionesEmpresa(sb: SupabaseClient, ticker: string, fuente?: string):
+  Promise<{ seg: Segmentos; fuente: "fmp" | "sec"; total: number | null } | { error: string; limite?: boolean }> {
+  if (fuente !== "sec") {
+    const f = await segmentosFmp(sb, ticker, true);
+    if (!("error" in f)) return { seg: f.seg, fuente: "fmp", total: await ventasTotalesFmp(sb, ticker, f.seg) };
+    if (fuente === "fmp") return f;
+    const s = await regionesSec(ticker);
+    if (!("error" in s)) return { seg: s.seg, fuente: "sec", total: s.seg.total };
+    return { error: `${f.error} Tampoco en la SEC: ${s.error}`, ...(f.limite ? { limite: true } : {}) };
+  }
+  const s = await regionesSec(ticker);
+  return "error" in s ? s : { seg: s.seg, fuente: "sec", total: s.seg.total };
 }
 // Las ventas por segmento de una empresa: FMP y, si no las tiene, la SEC. Con fuente, sólo ésa (al recalcular, la
 // receta usa los nombres de segmento de su fuente). total: las ventas del año, para ver qué parte cubren.
@@ -3138,6 +3205,93 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
             : datos.origen === "segmentos" ? " Sus sectores y subsectores no cambian (ya eran éstos): no digas que se agrega o se quita alguno." : "") +
           (cambioPendiente && datos.origen === "manual" ? " Dile que confirme primero la tarjeta de sus subsectores y luego ésta." : "") +
           (sinVentas.length ? ` Quedan en 0% (ningún segmento va ahí): ${sinVentas.join(", ")}. Díselo; si no deben estar, propón quitarlas de sus subsectores.` : ""),
+      };
+    }
+    case "proponer_pesos_regiones": {
+      if (!zona.conRegiones) return { texto: "Esta versión de la app no guarda regiones: dile que cierre y abra la app para actualizarla.", error: true };
+      const c = catalogo.categorias.find((k: Json) => String(k.id) === String(entrada.categoria_id));
+      if (!c || c.tipo !== "inversion") return { texto: "No encontré esa empresa (debe ser una categoría de inversión).", error: true };
+      const nombre = catalogo.etiqueta[String(c.id)] ?? c.nombre;
+      const hoyR = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+      const previo = c.pesos_regiones && typeof c.pesos_regiones === "object" ? c.pesos_regiones : null;
+      const pendiente = `reg:${c.id}`;
+      // Las regiones que ya usa en sus otras empresas, para escribir igual los países
+      const usadas = [...new Set(catalogo.categorias.filter((x: Json) => String(x.id) !== String(c.id) && x.pesos_regiones?.pesos)
+        .flatMap((x: Json) => Object.keys(x.pesos_regiones.pesos)))].sort();
+      let datos: Json;
+      if (entrada.pesos && typeof entrada.pesos === "object") {
+        const m = pesosAMano(entrada.pesos);
+        if ("error" in m) return { texto: m.error, error: true };
+        datos = { origen: "manual", pesos: m.pesos, actualizado: hoyR };
+      } else {
+        if (!c.ticker) return { texto: "Sin ticker no hay ventas por región: propón pesos a mano.", error: true };
+        const r = await regionesEmpresa(sb, c.ticker, entrada.fuente === "sec" || entrada.fuente === "fmp" ? entrada.fuente : undefined);
+        if ("error" in r) return { texto: `${r.error} Dile este motivo tal cual, entre comillas. Si sabes de su reporte anual cómo se reparten sus ventas por región (o él te las da), propónlas con pesos y dile que son a mano.`, error: true };
+        const lista = `Ventas por región de ${c.ticker} (${r.fuente === "sec" ? "de su reporte anual a la SEC" : "de FMP"}) en su año fiscal ${r.seg.anio ?? r.seg.cierre.slice(0, 4)} (cierre ${r.seg.cierre}): ${textoSegmentos(r.seg)}. ` +
+          `${r.fuente === "fmp" && entrada.fuente !== "fmp" ? "Si no separan lo que pide, prueba con fuente \"sec\". " : entrada.fuente !== "sec" ? "" : "Si no dan lo que pide, prueba con fuente \"fmp\". "}` +
+          `Hoy tiene: ${previo?.pesos ? Object.entries(previo.pesos).map(([k, n]) => `${k} ${n}%`).join(", ") : "ninguna"}. Regiones que ya usa en otras empresas: ${usadas.join(", ") || "ninguna"}.`;
+        if (!entrada.receta || typeof entrada.receta !== "object") {
+          (extras.pesosPendientes ??= new Map()).set(pendiente, `${nombre} (regiones)`);
+          return { texto: `${lista} Ahora, en esta misma respuesta (si son varias empresas, todas juntas), vuelve a llamar con receta: cada región del reporte (nombre exacto) a "Región" o "Región › País". ` +
+            `Región, sólo de esta lista: ${REGIONES.join(", ")}. Un país sólo cuando el reporte lo separa ("United States" o "U.S." → "Norteamérica › Estados Unidos"; "Greater China" → "Asia-Pacífico › China"; "Japan" → "Asia-Pacífico › Japón"), en español y escrito como en sus otras empresas. ` +
+            `En una región con países, lo demás de esa región va a "Región › ${SIN_DESGLOSE}" ("Rest of Asia Pacific" → "Asia-Pacífico › ${SIN_DESGLOSE}"). ` +
+            "Lo que junta varias regiones va a la que lo dice: \"Americas\" → Américas (o Norteamérica si es sólo Estados Unidos y Canadá), \"EMEA\" o \"Europe, Middle East and Africa\" → EMEA, \"Other countries\", \"International\" o \"Non-US\" → Resto del mundo. " +
+            "No repartas a ojo lo que el reporte no separa. \"\" sólo para una cifra que es la suma de otras (\"Total International\" junto con sus países). No le preguntes antes de dejar las tarjetas: él las ve y decide." };
+        }
+        const lr = limpiarReceta(entrada.receta);
+        if ("error" in lr) return { texto: `${lr.error} ${lista}`, error: true };
+        if (!lr.destinos.length) return { texto: `Ninguna región tiene destino. ${lista}`, error: true };
+        const res = calcularRegiones(r.seg, lr.receta);
+        if (!res.ok) return { texto: `${res.error} ${lista}`, error: true };
+        const totalSeg = r.seg.partes.reduce((t, [, n]) => t + n, 0);
+        const dejados = (Array.isArray(entrada.dejar_fuera) ? entrada.dejar_fuera : []).map((x: unknown) => String(x).trim().toLowerCase());
+        const fueraGrandes = r.seg.partes.filter(([k, n]) => res.ignorados.includes(k) && n / totalSeg >= 0.03 && !dejados.includes(k.toLowerCase()))
+          .map(([k, n]) => `"${k}" (${Math.round((n / totalSeg) * 1000) / 10}%)`);
+        if (fueraGrandes.length) {
+          return { texto: `Se quedarían fuera ${fueraGrandes.join(", ")}: dale su región y vuelve a llamar. Sólo si es la suma de otras (o él lo dijo), usa dejar_fuera. ${lista}`, error: true };
+        }
+        const cuenta = r.seg.partes.filter(([k]) => !res.ignorados.includes(k)).reduce((t, [, n]) => t + n, 0);
+        const cobertura = r.total ? Math.round((cuenta / r.total) * 100) : null;
+        datos = { origen: "segmentos", fuente: r.fuente, receta: lr.receta, pesos: res.pesos, anio: res.anio, cierre: res.cierre, ignorados: res.ignorados,
+          actualizado: hoyR, revisado: hoyR, error: null, ...(cobertura !== null && cobertura < 90 ? { cobertura } : {}) };
+      }
+      extras.pesosPendientes?.delete(pendiente);
+      const mismosPesos = (a: Json, b: Json) => !!a && !!b && Object.keys(a).length === Object.keys(b).length
+        && Object.keys(a).every((k) => Math.abs((Number(a[k]) || 0) - (Number(b[k]) || 0)) < 0.05);
+      const mismaReceta = (a: Json, b: Json) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+      if (previo && !previo.error && previo.origen === datos.origen && mismosPesos(previo.pesos, datos.pesos)
+        && (datos.origen !== "segmentos" || mismaReceta(previo.receta, datos.receta))) {
+        return { texto: `${nombre} ya tiene exactamente estas regiones: no hay tarjeta que dejar. Dile en una frase que sigue igual.` };
+      }
+      propuestas.push({
+        ...(entrada.corrige_anterior ? { corrige_anterior: true } : {}),
+        tipo: "pesos_regiones", categoria_id: c.id, nombre, ticker: c.ticker ?? null, datos,
+        antes: previo?.pesos ?? null,
+        resumen: `${nombre}${c.ticker ? ` [${c.ticker}]` : ""}: ${Object.entries(datos.pesos as Record<string, number>).sort((a, b) => b[1] - a[1])
+          .map(([d, n]) => `${d.split(" › ").pop()} ${n}%`).join(", ")}`.slice(0, 200),
+      });
+      const cifras = Object.entries(datos.pesos as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([d, n]) => `${d} ${n}%`).join(", ");
+      return {
+        texto: `Propuesta registrada; todavía NO está aplicada. Regiones: ${cifras}. Si las dices, usa estas cifras tal cual.` +
+          (datos.cobertura ? ` OJO: estas regiones suman sólo ${datos.cobertura}% de sus ventas del año: los porcentajes reparten sólo lo reportado por región. Díselo en una línea.` : ""),
+      };
+    }
+    case "listado_regiones": {
+      const todas = catalogo.categorias.filter((c: Json) => c.tipo === "inversion" && (c.ticker || c.pesos_regiones?.pesos))
+        .sort((a: Json, b: Json) => String(a.nombre).localeCompare(String(b.nombre), "es"));
+      if (!todas.length) return { texto: "El usuario no tiene empresas en sus inversiones." };
+      const normal = (x: unknown) => String(x ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const pedidas = (Array.isArray(entrada.empresas) ? entrada.empresas : []).map(normal).filter(Boolean);
+      const coincide = (c: Json, q: string) => normal(c.ticker) === q || normal(c.nombre) === q || (q.length >= 3 && normal(c.nombre).includes(q));
+      const empresas = pedidas.length ? todas.filter((c: Json) => pedidas.some((q: string) => coincide(c, q))) : todas;
+      const noEstan = (Array.isArray(entrada.empresas) ? entrada.empresas : []).filter((x: unknown) => !todas.some((c: Json) => coincide(c, normal(x))));
+      if (!empresas.length) return { texto: `No tiene esas empresas en sus inversiones (${noEstan.join(", ")}).` };
+      const revisar = revisarListadoRegiones(empresas);
+      return {
+        texto: "Tu respuesta es exactamente el bloque de abajo, de ``` a ```, copiado tal cual (la app le pone botón Copiar)" +
+          (revisar.length ? `, y después del bloque esta línea, tal cual: "Por revisar: ${revisar.join("; ")}."` : "; nada antes ni después.") +
+          (noEstan.length ? ` Antes del bloque, en una línea: no encontraste ${noEstan.join(", ")} en sus inversiones.` : "") +
+          " Esta instrucción no va en tu respuesta.\n\n```\n" + listadoRegiones(empresas, entrada.con_prompt === true, catalogo.reportes ?? {}, fechaLocal(new Date().toISOString(), zona).slice(0, 10)) + "\n```",
       };
     }
     case "proponer_clasificacion_empresa": {
@@ -4853,6 +5007,8 @@ Si no tiene cuentas, dale la bienvenida en una frase y guíalo con tarjetas, emp
 - Si pega las correcciones de otra IA a ese listado (empiezan con "${CORRECCIONES_SECTORES}") o su revisión completa, deja en ese mismo turno las tarjetas de cada empresa que cambia (de una revisión completa, las opcionales sólo si las pide), sin volver a preguntar, como con varias empresas: primero todas sin receta y luego con receta. Las que tienen segmentos van con receta, siguiendo lo que pide la revisión (un segmento a otro subsector o a uno nuevo, otro segmento que se separa); los porcentajes salen de los segmentos, no de las cifras de la revisión. Los nombres de sector y subsector van tal cual los trae la corrección: si cambió uno, es a propósito (no lo regreses al que tenía ni lo juntes con el de otra empresa). Una empresa con un solo subsector que sólo cambia de nombre va con proponer_cambio_categoria (sectores y subsectores), sin porcentajes. Si los segmentos no dan lo que pide, primero pide los de la otra fuente (fuente); si tampoco (le falta un segmento o una división), dilo en una línea y propónla con pesos a mano con las cifras de la revisión, sin subsectores que la corrección no traiga, igual que las que ya eran a mano o no tienen segmentos (si lleva un subsector nuevo, en el mismo turno primero proponer_cambio_categoria con sus subsectores). Los cambios de nombre que sugiera (Exxon Mobil), sólo si los pide, con proponer_cambio_categoria. Si una empresa de la corrección dice un año fiscal más viejo que el que ya tiene (lo dice listado_sectores), no la cambies: dilo en una línea.
 - Si pregunta qué tan cara o barata está una empresa, o su valor justo, usa valor_justo (varias fuentes y su promedio ya calculado). Son estimaciones: si las fuentes están muy separadas, dilo. Trae aparte el promedio de los analistas (a dónde creen que llegará en ~12 meses) y el de los modelos (DCF y Graham, con los números de hoy): si discrepan, explícalo con esa diferencia. Graham suele salir muy bajo en empresas con pocos activos.
 - Columna reportes de sus empresas: su próximo reporte (T1 a T4 = trimestre de su año fiscal) y el anual, el que trae sus ventas por segmento (~ = fecha aproximada). Si pregunta cuándo reporta una o cuáles reportan pronto, usa agenda_reportes (ya trae el orden y los días contados).
+- Regiones geográficas (columna regiones): de qué parte del mundo salen las ventas de cada empresa, con su porcentaje; agrupan el mapa de Inversiones por región para ver su diversificación geográfica. Si las pide, o pide revisar las de una o varias empresas, usa proponer_pesos_regiones igual que los porcentajes de subsectores: una empresa por llamada, primero todas sin receta en una sola respuesta y luego todas con receta, en tandas de unas 12 sin parar a preguntar; "todas" son sus empresas con ticker (menos ETFs), empezando por las que no tienen regiones. Regiones sólo de la lista fija (${REGIONES.join(", ")}), con país sólo si el reporte lo separa, escrito igual que en sus otras empresas. Sin ventas por región (ETFs, algunas extranjeras) propónlas a mano sólo si son obvias o él las da. Si dice NO SE PUDIERON ACTUALIZAR, explícale por qué en una línea y rehaz la receta. Para hablar de su diversificación geográfica, suma lo que tiene en cada región con estos porcentajes (no adivines de dónde vende una empresa).
+- Si pide la lista o el listado de sus empresas con regiones (suele ser para pasárselo a otra IA), pregunta igual si le agregas el prompt y llama a listado_regiones; pégalo tal cual en un bloque de código. Si pega las correcciones de otra IA a ese listado (empiezan con "${CORRECCIONES_REGIONES}"), deja en ese mismo turno las tarjetas de cada empresa que cambia con proponer_pesos_regiones: con receta si sus ventas por región separan lo que pide la corrección (los porcentajes salen del reporte, no de las cifras de la revisión); si no, a mano con las cifras de la corrección, y dilo en una línea.
 - Clasificación de sus empresas (columna clasificacion): es la GICS oficial (sector / subindustria) con la que el mapa de Inversiones las agrupa; viene del índice S&P, de la IA o de un cambio a mano. Si pide cambiarla o ves una claramente mal puesta (sobre todo de origen IA), propónla con proponer_clasificacion_empresa. No es lo mismo que sus sectores propios (columna sectores).
 - Si pregunta por los números de una empresa (ventas, utilidades, deuda, de qué vende o dónde, si es sana por dentro), llama a finanzas_empresa y contesta con sus cifras tal cual, diciendo de qué año fiscal son; nunca las des de memoria. Para ver si conviene comprarla, junta esto con mercado_acciones (precio y P/E).
 - Metas de ahorro o inversión ("¿cuánto aporto al mes para…?"): parte de lo que ya tiene (para invertir, valor_total_pesos de resumen_inversiones) y divide sólo lo que falta. Después compara el monto mensual con promedio_queda_meses_completos de flujo_mensual (si meses_completos_promediados es 0, no hay ningún mes completo registrado: dilo así, sin inventar cuántos meses lleva; si es 1 o 2, di cuántos). Di si le alcanza; si no, cuánto le falta al mes y un plazo realista con lo que sí le queda.
@@ -5490,7 +5646,39 @@ Deno.serve(async (req) => {
           await sb.from("categorias").update({ pesos_subsectores: nuevo }).eq("id", c.id);
         }));
       }
-      return responder({ revisadas: toca.length, actualizadas, errores, reportes });
+      // Las regiones con receta, igual (sin la columna todavía, nada)
+      const { data: catsR, error: eRg } = await sb.from("categorias").select("id, ticker, pesos_regiones").eq("tipo", "inversion").not("pesos_regiones", "is", null);
+      const tocaR = eRg ? [] : (catsR ?? []).filter((c: Json) => {
+        const pr = c.pesos_regiones;
+        if (!pr || pr.origen !== "segmentos" || !c.ticker || !pr.receta) return false;
+        const esperaAnual = pr.cierre && dias(String(pr.cierre)) >= 385 && dias(String(pr.cierre)) <= 485;
+        return !pr.revisado || dias(String(pr.revisado)) >= (pr.error || esperaAnual ? 1 : 7);
+      }).slice(0, 15);
+      for (let k = 0; k < tocaR.length; k += 5) {
+        await Promise.all(tocaR.slice(k, k + 5).map(async (c: Json) => {
+          const pr = c.pesos_regiones;
+          const r = await regionesEmpresa(sb, c.ticker, pr.fuente ?? "fmp");
+          if ("error" in r && r.limite) return;
+          const nuevo: Json = { ...pr, revisado: hoyP };
+          if ("error" in r) nuevo.error = r.error;
+          else {
+            const res = calcularRegiones(r.seg, pr.receta);
+            if (!res.ok) nuevo.error = res.error;
+            else {
+              const cambio = res.anio !== pr.anio || res.cierre !== pr.cierre || Object.keys(res.pesos).length !== Object.keys(pr.pesos ?? {}).length
+                || Object.keys(res.pesos).some((d) => Math.abs((Number(pr.pesos?.[d]) || 0) - res.pesos[d]) >= 0.1);
+              const cuenta = r.seg.partes.filter(([n]) => !res.ignorados.includes(n)).reduce((t, [, n]) => t + n, 0);
+              const cobertura = r.total ? Math.round((cuenta / r.total) * 100) : null;
+              Object.assign(nuevo, { pesos: res.pesos, anio: res.anio, cierre: res.cierre, ignorados: res.ignorados, fuente: r.fuente, error: null });
+              if (cobertura !== null && cobertura < 90) nuevo.cobertura = cobertura; else delete nuevo.cobertura;
+              if (cambio) { nuevo.actualizado = hoyP; actualizadas++; }
+            }
+          }
+          if (nuevo.error) errores.push({ ticker: c.ticker, error: nuevo.error, regiones: true });
+          await sb.from("categorias").update({ pesos_regiones: nuevo }).eq("id", c.id);
+        }));
+      }
+      return responder({ revisadas: toca.length + tocaR.length, actualizadas, errores, reportes });
     }
 
     if (entrada.modo === "valor_justo") {
@@ -5576,7 +5764,7 @@ Deno.serve(async (req) => {
     const historial: Json[] = Array.isArray(entrada.mensajes) ? entrada.mensajes : [];
     if (historial.length === 0) return responder({ error: "No hay mensaje." }, 400);
 
-    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
+    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conRegiones: entrada.con_regiones === true, conSeguir: entrada.con_seguir === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
     const hoy = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
     const nuevos: Json[] = [];
     const propuestas: Json[] = [];
@@ -5669,7 +5857,7 @@ Deno.serve(async (req) => {
       const faltan = r.stop_reason === "end_turn" && extras.pesosPendientes?.size ? [...extras.pesosPendientes.values()] : [];
       if (faltan.length && (extras.empujones ?? 0) < 2 && vuelta < (extras.tandas ? MAX_VUELTAS_TANDAS : MAX_VUELTAS) - 1) {
         extras.empujones = (extras.empujones ?? 0) + 1;
-        nuevos.push({ role: "user", content: [{ type: "text", text: `[Nota de la app: faltan las tarjetas de ${faltan.join(", ")}. Llama ahora proponer_pesos_subsectores con la receta de cada una, todas juntas; si alguna está bien como está, la herramienta te lo dirá. Después contesta.]` }] });
+        nuevos.push({ role: "user", content: [{ type: "text", text: `[Nota de la app: faltan las tarjetas de ${faltan.join(", ")}. Llama ahora proponer_pesos_subsectores (o proponer_pesos_regiones, las que dicen regiones) con la receta de cada una, todas juntas; si alguna está bien como está, la herramienta te lo dirá. Después contesta.]` }] });
         continue;
       }
       if (r.stop_reason !== "tool_use") break;
@@ -5700,6 +5888,16 @@ Deno.serve(async (req) => {
       }).filter((x): x is [string, string | undefined] => !!x);
       for (let i = 0; i < porBajar.length; i += 4) {
         await Promise.all(porBajar.slice(i, i + 4).map(([t, f]) => segmentosEmpresa(sb, t, f).catch(() => null)));
+      }
+      // Lo mismo con las ventas por región
+      const usosRegiones = (r.content as Json[]).filter((b) => b.type === "tool_use" && b.name === "proponer_pesos_regiones");
+      if (usosRegiones.length) extras.tandas = true;
+      const porBajarR = usosRegiones.filter((b) => !b.input?.pesos).map((b) => {
+        const c = catalogo.categorias.find((k: Json) => String(k.id) === String(b.input?.categoria_id));
+        return c?.ticker ? [String(c.ticker), b.input?.fuente === "sec" || b.input?.fuente === "fmp" ? b.input.fuente : undefined] as [string, string | undefined] : null;
+      }).filter((x): x is [string, string | undefined] => !!x);
+      for (let i = 0; i < porBajarR.length; i += 4) {
+        await Promise.all(porBajarR.slice(i, i + 4).map(([t, f]) => regionesEmpresa(sb, t, f).catch(() => null)));
       }
       const resultados: Json[] = [];
       for (const b of r.content as Json[]) {

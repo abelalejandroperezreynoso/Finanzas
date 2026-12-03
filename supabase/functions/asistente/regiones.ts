@@ -1,0 +1,146 @@
+// Regiones geográficas de una empresa: de qué parte del mundo salen sus ventas, sacado de sus ventas por región
+// (FMP revenue-geographic-segmentation o su reporte anual a la SEC). Es lo mismo que los sectores propios pero por
+// geografía: la "receta" dice a qué región va cada segmento del reporte ("Greater China" → "Asia-Pacífico › China";
+// vacío = no cuenta) y con ella los porcentajes se recalculan solos con cada reporte anual.
+// Una región es "Región" (de la lista fija REGIONES, para que todas las empresas se junten igual en el mapa) o
+// "Región › País" cuando el reporte separa ese país. Se guarda en categorias.pesos_regiones; las llaves de pesos
+// son las regiones de la empresa (no hay otra columna). Cálculo puro (sin base ni red), para poder probarlo aparte.
+import { aCien, calcularPesos, type Pesos, type Receta, type Segmentos, SEPARADOR, textoReportes } from "./pesos.ts";
+
+// deno-lint-ignore no-explicit-any
+type Json = any;
+
+// Las regiones de arriba. Las tres últimas sólo cuando la empresa no separa más (Apple da "Americas"; Microsoft,
+// "United States" y "Other countries"): es mejor decir lo que se sabe que repartir a ojo.
+export const REGIONES = [
+  "Norteamérica", "Latinoamérica", "Europa", "Asia-Pacífico", "Medio Oriente y África",
+  "Américas", "EMEA", "Resto del mundo",
+];
+// Dentro de una región con países, lo que la empresa no separa por país
+export const SIN_DESGLOSE = "Sin desglose";
+
+const limpio = (x: unknown) => String(x ?? "").replace(/\s+/g, " ").trim();
+const clave = (x: unknown) => limpio(x).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+const ALIAS: Record<string, string> = {
+  norteamerica: "Norteamérica", americadelnorte: "Norteamérica", northamerica: "Norteamérica",
+  latinoamerica: "Latinoamérica", americalatina: "Latinoamérica", latam: "Latinoamérica", latinamerica: "Latinoamérica",
+  europa: "Europa", europe: "Europa",
+  asiapacifico: "Asia-Pacífico", asia: "Asia-Pacífico", apac: "Asia-Pacífico", asiapacific: "Asia-Pacífico",
+  medioorienteyafrica: "Medio Oriente y África", mea: "Medio Oriente y África", middleeastandafrica: "Medio Oriente y África",
+  americas: "Américas", emea: "EMEA",
+  restodelmundo: "Resto del mundo", internacional: "Resto del mundo", restofworld: "Resto del mundo", international: "Resto del mundo",
+};
+
+// "asia pacifico > china" → "Asia-Pacífico › China"; null si la región no es de la lista o el país está vacío
+export function regionDe(texto: unknown): string | null {
+  const partes = limpio(texto).split(/\s*(?:›|>|\/)\s*/).map((x) => limpio(x).slice(0, 40)).filter(Boolean);
+  if (!partes.length || partes.length > 2) return null;
+  const region = ALIAS[clave(partes[0])] ?? REGIONES.find((r) => clave(r) === clave(partes[0]));
+  if (!region) return null;
+  if (partes.length === 1) return region;
+  const pais = partes[1].charAt(0).toUpperCase() + partes[1].slice(1);
+  return clave(pais) === clave(region) ? region : `${region}${SEPARADOR}${pais}`;
+}
+
+// En una región con países, la región sola pasa a "Región › Sin desglose": así cada región tiene países o no tiene
+export function canonicas(destinos: string[]): Record<string, string> {
+  const conPais = new Set(destinos.filter((d) => d.includes(SEPARADOR)).map((d) => d.split(SEPARADOR)[0]));
+  return Object.fromEntries(destinos.map((d) => [d, !d.includes(SEPARADOR) && conPais.has(d) ? `${d}${SEPARADOR}${SIN_DESGLOSE}` : d]));
+}
+
+// Una receta con destinos ya escritos como regiones válidas. error si un destino no es región de la lista
+export function limpiarReceta(entrada: Record<string, unknown>): { receta: Receta; destinos: string[] } | { error: string } {
+  const receta: Receta = {};
+  for (const [k, v] of Object.entries(entrada ?? {})) {
+    if (!limpio(v)) { receta[k] = ""; continue; }
+    const r = regionDe(v);
+    if (!r) return { error: `"${k}" va a "${v}": escríbelo como "Región" o "Región › País", con la región de esta lista: ${REGIONES.join(", ")}.` };
+    receta[k] = r;
+  }
+  const mapa = canonicas([...new Set(Object.values(receta).filter(Boolean))]);
+  for (const k of Object.keys(receta)) if (receta[k]) receta[k] = mapa[receta[k]];
+  return { receta, destinos: [...new Set(Object.values(receta).filter(Boolean))] };
+}
+
+// Aplica la receta a las ventas por región: la misma suma que los subsectores
+export function calcularRegiones(seg: Segmentos, receta: Receta) {
+  return calcularPesos(seg, receta, [...new Set(Object.values(receta).filter(Boolean))]);
+}
+
+// Pesos a mano: { "Europa": 30, "Norteamérica › Estados Unidos": 70 } → regiones válidas que suman 100
+export function pesosAMano(entrada: Record<string, unknown>): { pesos: Pesos } | { error: string } {
+  const crudos: Record<string, number> = {};
+  for (const [k, v] of Object.entries(entrada ?? {})) {
+    const r = regionDe(k);
+    if (!r) return { error: `"${k}" no es una región: usa "Región" o "Región › País", con la región de esta lista: ${REGIONES.join(", ")}.` };
+    crudos[r] = (crudos[r] ?? 0) + Math.max(0, Number(v) || 0);
+  }
+  const mapa = canonicas(Object.keys(crudos));
+  const juntos: Record<string, number> = {};
+  for (const [k, n] of Object.entries(crudos)) juntos[mapa[k]] = (juntos[mapa[k]] ?? 0) + n;
+  const pesos = aCien(Object.fromEntries(Object.entries(juntos).filter(([, n]) => n > 0)));
+  return Object.keys(pesos).length ? { pesos } : { error: "Los porcentajes suman 0." };
+}
+
+const datosDe = (c: Json) => c?.pesos_regiones && typeof c.pesos_regiones === "object" && c.pesos_regiones.pesos
+  && typeof c.pesos_regiones.pesos === "object" ? c.pesos_regiones : null;
+
+// "Norteamérica › Estados Unidos 62%, Europa 20% [según ventas 2025]" para la columna regiones del catálogo; null sin regiones
+export function textoRegiones(c: Json): string | null {
+  const pr = datosDe(c);
+  if (!pr) return null;
+  const lista = Object.entries(pr.pesos as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}%`).join(", ");
+  if (!lista) return null;
+  const origen = pr.error ? ` [NO SE PUDIERON ACTUALIZAR: ${pr.error}]`
+    : pr.origen === "segmentos" ? ` [según ventas ${pr.anio ?? ""}, se actualizan solas${pr.cobertura ? `; OJO: cubren sólo ${pr.cobertura}% de sus ventas` : ""}]` : " [a mano]";
+  return lista + origen;
+}
+
+// De dónde salen las regiones de una empresa y si hay algo que revisar
+function estado(c: Json): { fuente: string; revisar: string | null } {
+  const pr = datosDe(c);
+  if (!pr || !Object.keys(pr.pesos).length) return { fuente: "sin regiones", revisar: "sin regiones" };
+  if (pr.error) return { fuente: "no se pudieron actualizar", revisar: "no se pudieron actualizar" };
+  if (pr.origen !== "segmentos") return { fuente: "a mano", revisar: null };
+  const cubre = pr.cobertura ? `cubren ${pr.cobertura}% de sus ventas` : "";
+  return { fuente: `año fiscal ${pr.anio ?? ""}`.trim() + (cubre ? `, ${cubre}` : ""), revisar: cubre || null };
+}
+
+export const CORRECCIONES_REGIONES = "Correcciones del listado de regiones";
+export const PROMPT_REGIONES = "Revisa una por una estas empresas. Para cada una dime si las regiones y porcentajes coinciden con sus " +
+  "ventas por región geográfica del último reporte anual (de dónde vienen sus ventas: dónde están sus clientes). Si algo está mal o desactualizado, " +
+  "explícame por qué en una o dos líneas.\n\n" +
+  "Usa el reporte anual más reciente de cada empresa (10-K o su informe anual), búscalo en internet si puedes. Si no puedes consultarlo, o " +
+  "lo que sabes es de un año fiscal anterior al que tengo, no cambies esa empresa: dime que no pudiste revisarla.\n\n" +
+  "Formato: cada empresa empieza con su nombre, su ticker y de dónde salen los porcentajes (\"año fiscal\" y el año = de sus ventas por región " +
+  "de ese año; \"a mano\" = los puse yo; \"sin regiones\" = todavía no tiene) y, si la hay, la fecha de su próximo reporte (T1 a T4 = trimestre de " +
+  "su año fiscal; \"anual\" = el que trae sus ventas del año; ~ = aproximada): si su reporte anual ya salió y es más nuevo que el año " +
+  "fiscal que tengo, revisa con ése. Abajo va una línea por región: Región o Región - País y su porcentaje de las ventas.\n\n" +
+  `Las regiones son sólo éstas: ${REGIONES.join(", ")}. Dentro de una región va un país sólo si el reporte lo separa (Norteamérica - Estados Unidos, ` +
+  `Asia-Pacífico - China); en una región con países, lo que no se separa va en "Región - ${SIN_DESGLOSE}". Américas, EMEA y Resto del mundo ` +
+  "sólo cuando la empresa no separa más (\"Other countries\" o \"International\" → Resto del mundo). No repartas a ojo lo que el reporte no separa.\n\n" +
+  `Al final, en un solo bloque de código, dame las correcciones para pegarlas en mi app: la primera línea dice "${CORRECCIONES_REGIONES}" ` +
+  "y luego sólo las empresas que cambian (también las que no tenían regiones), completas y en el mismo formato (nombre, ticker y el año " +
+  "fiscal del reporte que usaste, como \"Empresa (TICKER) · año fiscal\" y el año; y una línea por región con su porcentaje). Sin explicaciones dentro del bloque.";
+
+// El listado para copiar y pasárselo a otra IA:
+//   Apple (AAPL) · año fiscal 2025
+//   Américas 42.5%
+//   Asia-Pacífico - China 16.9%
+export function listadoRegiones(empresas: Json[], conPrompt = false, reportes: Record<string, Json> = {}, hoy = ""): string {
+  return (conPrompt ? PROMPT_REGIONES + "\n\n" : "") + empresas.map((c) => {
+    const pr = datosDe(c);
+    const { fuente } = estado(c);
+    const ticker = c?.ticker ? limpio(c.ticker).toUpperCase() : "";
+    const reporte = ticker && hoy ? textoReportes(reportes[ticker], hoy) : "";
+    const titulo = `${limpio(c?.nombre)}${ticker ? ` (${ticker})` : ""}${fuente ? ` · ${fuente}` : ""}${reporte ? ` · ${reporte}` : ""}`;
+    const pesos: Pesos = pr ? pr.pesos : {};
+    const lineas = Object.keys(pesos).sort((a, b) => pesos[b] - pesos[a]).map((r) => `${r.split(SEPARADOR).join(" - ")} ${pesos[r]}%`);
+    return [titulo, ...lineas].join("\n");
+  }).join("\n\n");
+}
+
+// Lo que hay que arreglar en el listado ("Space X: sin regiones"); vacío si nada
+export function revisarListadoRegiones(empresas: Json[]): string[] {
+  return empresas.map((c) => [limpio(c?.nombre), estado(c).revisar]).filter(([, r]) => r).map(([n, r]) => `${n}: ${r}`);
+}

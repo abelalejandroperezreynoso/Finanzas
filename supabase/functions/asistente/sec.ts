@@ -72,8 +72,12 @@ function sinSubtotales(partes: [string, number][], total: number): [string, numb
   return lista;
 }
 
-export function segmentosDeXbrl(xml: string): SegmentosSec | null {
-  const contextos = new Map<string, { s: string | null; e: string | null; dims: [string, string][]; tipado: boolean }>();
+type Contexto = { s: string | null; e: string | null; dims: [string, string][]; tipado: boolean };
+type Base = { contextos: Map<string, Contexto>; hechos: { c: string; ctx: string; v: number }[]; cierre: string; inicio: string; total: number };
+
+// Los contextos y las cifras de ventas del reporte, con el año fiscal más reciente y sus ventas totales
+function leerXbrl(xml: string): Base | null {
+  const contextos = new Map<string, Contexto>();
   for (const m of xml.matchAll(/<(?:xbrli:)?context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:xbrli:)?context>/g)) {
     const cuerpo = m[2];
     contextos.set(m[1], {
@@ -100,6 +104,13 @@ export function segmentosDeXbrl(xml: string): SegmentosSec | null {
   const inicio = contextos.get(anuales.find((h) => contextos.get(h.ctx)!.e === cierre)!.ctx)!.s!;
   const total = Math.max(...anuales.filter((h) => contextos.get(h.ctx)!.e === cierre).map((h) => h.v));
   if (!(total > 0)) return null;
+  return { contextos, hechos, cierre, inicio, total };
+}
+
+export function segmentosDeXbrl(xml: string): SegmentosSec | null {
+  const base = leerXbrl(xml);
+  if (!base) return null;
+  const { contextos, hechos, cierre, inicio, total } = base;
 
   // Las ventas de ese año por cada combinación de ejes (sin los neutros); una cifra por miembro, del mejor concepto.
   // Si el mismo segmento trae varias cifras, manda la de clientes externos, luego la que no dice nada y al final la de
@@ -156,4 +167,58 @@ export function segmentosDeXbrl(xml: string): SegmentosSec | null {
   // Un solo negocio (o nada desglosado): todo es una parte
   const partes = validas[0] ?? [["Ventas totales", total] as [string, number]];
   return { anio: Number(cierre.slice(0, 4)) || null, cierre, total, partes: [...partes].sort((a, b) => b[1] - a[1]) };
+}
+
+// Los países de la ISO que más salen en los reportes, para que la IA lea "China" y no "CN"
+const PAISES: Record<string, string> = {
+  US: "United States", CN: "China", JP: "Japan", GB: "United Kingdom", DE: "Germany", FR: "France", CA: "Canada", MX: "Mexico",
+  BR: "Brazil", IN: "India", KR: "South Korea", TW: "Taiwan", IE: "Ireland", NL: "Netherlands", CH: "Switzerland", AU: "Australia",
+  SG: "Singapore", HK: "Hong Kong", IT: "Italy", ES: "Spain", SE: "Sweden", IL: "Israel", AR: "Argentina", CL: "Chile", CO: "Colombia",
+};
+const EJE_GEOGRAFICO = /Geograph|CountryAxis|Region/i;
+const nombreRegion = (miembro: string) => /^country:[A-Z]{2}$/.test(miembro) ? (PAISES[miembro.slice(8)] ?? miembro.slice(8)) : nombreMiembro(miembro);
+
+// Ventas por región geográfica del último año fiscal: el eje geográfico (por país o región) o, si la empresa se
+// organiza por regiones (Apple: Americas, Europe, Greater China), sus segmentos cuando todos son regiones.
+// De las formas que haya, la que cubre casi todo y separa en más partes.
+export function regionesDeXbrl(xml: string): SegmentosSec | null {
+  const base = leerXbrl(xml);
+  if (!base) return null;
+  const { contextos, hechos, cierre, inicio, total } = base;
+  const porCombinacion = new Map<string, Map<string, Map<string, { v: number; r: number }>>>();
+  for (const h of hechos) {
+    const k = contextos.get(h.ctx)!;
+    if (k.e !== cierre || k.s !== inicio || k.tipado || !k.dims.length) continue;
+    const externa = k.dims.some(([eje, m]) => EXTERNAS[eje]?.test(m));
+    const rango = externa ? 2 : k.dims.some(([eje]) => eje === "srt:ConsolidationItemsAxis") ? 0 : 1;
+    const dims = k.dims.filter(([eje, m]) => !(NEUTROS[eje] && NEUTROS[eje].test(m)) && !EXTERNAS[eje]?.test(m));
+    // Sólo un eje: el geográfico, o el de segmentos (se queda si todas sus partes resultan regiones)
+    if (dims.length !== 1) continue;
+    const [eje, miembro] = dims[0];
+    const geo = EJE_GEOGRAFICO.test(eje);
+    if (!geo && !/SegmentsAxis$/.test(eje)) continue;
+    const nombre = nombreRegion(miembro);
+    if (!geo && !REGIONES.test(nombre)) continue;
+    const delCombo = porCombinacion.get(eje) ?? new Map();
+    const porConcepto = delCombo.get(nombre) ?? new Map();
+    if ((porConcepto.get(h.c)?.r ?? -1) <= rango) porConcepto.set(h.c, { v: h.v, r: rango });
+    delCombo.set(nombre, porConcepto);
+    porCombinacion.set(eje, delCombo);
+  }
+  const elegir = (m: Map<string, { v: number }>) => { for (const c of CONCEPTOS) if (m.has(c)) return m.get(c)!.v; return 0; };
+  const suma = (p: [string, number][]) => p.reduce((t, [, n]) => t + n, 0);
+  const candidatas: [string, number][][] = [];
+  for (const [eje, miembros] of porCombinacion) {
+    const partes = [...miembros].map(([n, m]) => [n, elegir(m)] as [string, number]).filter(([, v]) => v > 0);
+    // Del eje de segmentos, sólo si todos son regiones (si no, son negocios)
+    if (!EJE_GEOGRAFICO.test(eje) && partes.some(([n]) => !REGIONES.test(n))) continue;
+    const limpias = sinSubtotales(partes, total);
+    if (limpias && limpias.length >= 2 && suma(limpias) >= total * 0.5 && suma(limpias) <= total * 1.2 && limpias.length <= 25) candidatas.push(limpias);
+  }
+  if (!candidatas.length) return null;
+  candidatas.sort((a, b) => {
+    const ca = suma(a) / total >= 0.9 ? 1 : 0, cb = suma(b) / total >= 0.9 ? 1 : 0;
+    return cb - ca || b.length - a.length || suma(b) - suma(a);
+  });
+  return { anio: Number(cierre.slice(0, 4)) || null, cierre, total, partes: [...candidatas[0]].sort((a, b) => b[1] - a[1]) };
 }

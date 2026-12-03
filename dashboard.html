@@ -3140,6 +3140,12 @@
                             <div id="filasSubsectoresCat"></div>
                             <small id="notaPesosCat" style="display:none; color:#666; font-size:0.78em; line-height:1.4;"></small>
                         </div>
+                        <!-- De dónde salen sus ventas: las pone el asistente (con sus ventas por región) -->
+                        <div id="bloqueRegionesCat" style="display:none; margin-top:14px;">
+                            <div class="rango-ios-encabezado">Regiones</div>
+                            <div id="chipsRegionesCat" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;"></div>
+                            <small id="notaRegionesCat" style="display:block; color:#666; font-size:0.78em; line-height:1.4;"></small>
+                        </div>
                     </div>
 
                     <!-- Antes vivía detrás de "Mostrar ajustes avanzados"; en la hoja cabe a la vista -->
@@ -5324,6 +5330,45 @@
                                             limpios.push(nombre);
                                         });
                                         return limpios;
+                                    }
+
+                                    // Regiones geográficas (pesos_regiones): de dónde salen sus ventas, con su porcentaje. Las
+                                    // llaves son "Región" o "Región › País"; no hay otra columna con la lista.
+                                    function pesosRegionesDeCategoria(cat) {
+                                        const pr = cat && cat.pesos_regiones;
+                                        const pesos = pr && pr.pesos && typeof pr.pesos === 'object' ? pr.pesos : null;
+                                        if (!pesos) return {};
+                                        const limpios = {};
+                                        Object.keys(pesos).forEach(k => {
+                                            const n = Math.max(0, Number(pesos[k]) || 0);
+                                            const partes = String(k).split(/\s*›\s*/).map(normalizarNombreSector).filter(Boolean);
+                                            if (!partes.length || !(n > 0)) return;
+                                            const clave = partes.slice(0, 2).join(' › ');
+                                            limpios[clave] = (limpios[clave] || 0) + n;
+                                        });
+                                        // En una región con países, la región sola es lo que no separa por país
+                                        const conPais = {};
+                                        Object.keys(limpios).forEach(k => { if (k.indexOf(' › ') > 0) conPais[k.split(' › ')[0]] = true; });
+                                        const salida = {};
+                                        Object.keys(limpios).forEach(k => {
+                                            const c = k.indexOf(' › ') < 0 && conPais[k] ? `${k} › ${SIN_DESGLOSE_REGION}` : k;
+                                            salida[c] = (salida[c] || 0) + limpios[k];
+                                        });
+                                        return salida;
+                                    }
+                                    const SIN_DESGLOSE_REGION = 'Sin desglose';
+                                    // Sus regiones de arriba, de la que más vende a la que menos
+                                    function regionesDeCategoria(cat) {
+                                        const pesos = pesosRegionesDeCategoria(cat);
+                                        const suma = {};
+                                        Object.keys(pesos).forEach(k => { const r = k.split(' › ')[0]; suma[r] = (suma[r] || 0) + pesos[k]; });
+                                        return Object.keys(suma).sort((a, b) => suma[b] - suma[a]);
+                                    }
+                                    // Los países que separa dentro de una región
+                                    function subregionesDeCategoria(cat, region) {
+                                        const pesos = pesosRegionesDeCategoria(cat);
+                                        return Object.keys(pesos).filter(k => k.indexOf(`${region} › `) === 0)
+                                            .sort((a, b) => pesos[b] - pesos[a]).map(k => k.slice(region.length + 3));
                                     }
 
                                     // Los subsectores que ya usaste en ese sector en otras categorías, para ofrecerlos
@@ -8212,6 +8257,27 @@
                             pintarSubsectoresEnEdicion();
                         }
 
+                        // Las regiones de la empresa, sólo para verlas: las pone y actualiza el asistente
+                        function pintarRegionesEnEdicion(cat) {
+                            const bloque = document.getElementById('bloqueRegionesCat');
+                            const chips = document.getElementById('chipsRegionesCat');
+                            const nota = document.getElementById('notaRegionesCat');
+                            if (!bloque || !chips || !nota) return;
+                            const pesos = cat ? pesosRegionesDeCategoria(cat) : {};
+                            const claves = Object.keys(pesos).sort((a, b) => pesos[b] - pesos[a]);
+                            const suma = claves.reduce((t, k) => t + pesos[k], 0) || 1;
+                            bloque.style.display = cat && cat.tipo === 'inversion' ? 'block' : 'none';
+                            chips.innerHTML = claves.map(k => {
+                                const n = pesos[k] / suma * 100;
+                                return `<span class="chip-sector">${escaparHtml(k)} · ${n > 0 && n < 1 ? '<1' : Math.round(n)}%</span>`;
+                            }).join('');
+                            const pr = cat && cat.pesos_regiones;
+                            nota.textContent = !claves.length ? 'Sin regiones. Pídeselas al asistente.'
+                                : pr.error ? `Regiones de ${pr.anio || 'antes'}: no se pudieron actualizar (${pr.error})`
+                                : pr.origen === 'segmentos' ? `Según ventas ${pr.anio || ''}. Se actualizan solas.`
+                                : 'Puestas a mano.';
+                        }
+
                         // Una fila por sector puesto, con sus subsectores, un campo para añadir y los que ya
                         // usaste en ese sector. Lo escrito en cada campo sobrevive al repintar.
                         function pintarSubsectoresEnEdicion() {
@@ -8241,6 +8307,7 @@
                                 const n = Object.keys(fracciones).filter(k => k === clave || k.indexOf(`${clave} › `) === 0).reduce((t, k) => t + fracciones[k], 0) * 100;
                                 return ` · ${n > 0 && n < 1 ? '<1' : Math.round(n)}%`;
                             };
+                            pintarRegionesEnEdicion(catEditada);
                             const ayudaSectores = document.getElementById('ayudaSectoresCat');
                             if (ayudaSectores && fracciones) ayudaSectores.textContent = 'En Agrupar → Personalizado su dinero se reparte según sus porcentajes.';
                             const nota = document.getElementById('notaPesosCat');
@@ -13700,7 +13767,8 @@
                             // dejaría de haber forma de ver las dos cosas.
                             // Los sectores de la industria ya no se ofrecen: sólo empresas o los sectores propios.
                             // Quien los tenía guardados pasa a los suyos, que es la otra forma de verlos por sector.
-                            const AGRUPACIONES_TREEMAP_INVERSIONES = ['empresa', 'personalizado'];
+                            // 'regiones': las regiones geográficas de donde salen sus ventas (pesos_regiones), con sus países dentro.
+                            const AGRUPACIONES_TREEMAP_INVERSIONES = ['empresa', 'personalizado', 'regiones'];
                             // Con sectores puestos, otro botón del título dice cómo se ven: 'cuadros' (un recuadro por
                             // sector) o 'empresas' (las empresas dentro de su sector, cada sector con su barra, como
                             // los subsectores). Se recuerda entre sesiones.
@@ -13750,6 +13818,10 @@
 
                             // Las dos formas de ver los sectores usan los mismos sectores propios
                             const sectoresPropiosTreemap = () => agrupacionTreemapInversiones !== 'empresa';
+                            // Por regiones, los "sectores" son regiones y los "subsectores", países: todo lo demás se dibuja igual
+                            const porRegionesTreemap = () => agrupacionTreemapInversiones === 'regiones';
+                            const gruposPropiosTreemap = (cat) => porRegionesTreemap() ? regionesDeCategoria(cat) : sectoresPropiosDeCategoria(cat);
+                            const subgruposPropiosTreemap = (cat, g) => porRegionesTreemap() ? subregionesDeCategoria(cat, g) : subsectoresPropiosDeCategoria(cat, g);
 
                             // Dónde está parado el portafolio: cuentas arriba, empresas de una cuenta en medio y
                             // compras de una empresa abajo; con la agrupación por sector puesta, los sectores se
@@ -13789,14 +13861,14 @@
                             // salir dinero que es tuyo.
                             function sectoresDeCategoriaTreemap(cat) {
                                 const mios = sectoresPropiosTreemap();
-                                const sinClasificar = mios ? SECTOR_SIN_PROPIO_TREEMAP : SECTOR_SIN_PERFIL_TREEMAP;
+                                const sinClasificar = porRegionesTreemap() ? 'Sin región' : mios ? SECTOR_SIN_PROPIO_TREEMAP : SECTOR_SIN_PERFIL_TREEMAP;
 
                                 if (!cat) return [sinClasificar];
                                 // La caja no tiene industria en ninguna de las dos varas: son dólares esperando
                                 if (esCategoriaCajaGbm(cat)) return [SECTOR_CAJA_TREEMAP];
 
                                 if (mios) {
-                                    const propios = sectoresPropiosDeCategoria(cat);
+                                    const propios = gruposPropiosTreemap(cat);
                                     return propios.length > 0 ? propios : [sinClasificar];
                                 }
 
@@ -13848,11 +13920,13 @@
                                 const conSubs = sectoresPropiosTreemap();
                                 const divs = [];
                                 suyos.forEach(sec => {
-                                    const subs = conSubs ? subsectoresPropiosDeCategoria(cat, sec) : [];
+                                    const subs = conSubs ? subgruposPropiosTreemap(cat, sec) : [];
                                     if (subs.length) subs.forEach(sub => divs.push({ sec, sub, clave: `${sec} › ${sub}` }));
                                     else divs.push({ sec, sub: null, clave: sec });
                                 });
-                                const pesos = conSubs ? pesosVigentesDeCategoria(cat, divs.map(d => d.clave)) : null;
+                                const pesos = !conSubs ? null
+                                    : porRegionesTreemap() ? pesosVigentesDeCategoria({ pesos_subsectores: { pesos: pesosRegionesDeCategoria(cat) } }, divs.map(d => d.clave))
+                                    : pesosVigentesDeCategoria(cat, divs.map(d => d.clave));
                                 const total = divs.length || 1;
                                 const delSector = (sec) => divs.filter(d => d.sec === sec);
                                 return {
@@ -13923,7 +13997,8 @@
                             // Dentro de un sector propio, las empresas van agrupadas por sus subsectores. Cada subsector
                             // es una de sus partes iguales (divisionesDeCategoriaTreemap); la que no tiene ninguno en
                             // este sector cae en "Sin subsector". Si nadie del sector tiene, no hay grupos.
-                            const SUBSECTOR_SIN_PROPIO_TREEMAP = 'Sin subsector';
+                            // (Por regiones las empresas siempre dicen sus países o ninguno: el grupo se llama distinto)
+                            let SUBSECTOR_SIN_PROPIO_TREEMAP = agrupacionTreemapInversiones === 'regiones' ? 'Sin país' : 'Sin subsector';
                             function piezasDeSubsectorTreemap(empresas, sector) {
                                 const piezas = [];
                                 let alguno = false;
@@ -13931,7 +14006,7 @@
                                 empresas.forEach(d => {
                                     const suyos = sectoresDeCategoriaTreemap(d.cat);
                                     if (suyos.indexOf(sector) < 0) return;
-                                    const subs = sectoresPropiosTreemap() ? subsectoresPropiosDeCategoria(d.cat, sector) : [];
+                                    const subs = sectoresPropiosTreemap() ? subgruposPropiosTreemap(d.cat, sector) : [];
                                     if (subs.length) alguno = true;
                                     const div = divisionesDeCategoriaTreemap(d.cat);
                                     (subs.length ? subs : [null]).forEach(sub => {
@@ -13954,7 +14029,7 @@
 
                             // Si una empresa cae en ese subsector propio del sector ("Sin subsector": no tiene ninguno ahí)
                             function enSubsectorTreemap(cat, sector, sub) {
-                                const subs = subsectoresPropiosDeCategoria(cat, sector);
+                                const subs = subgruposPropiosTreemap(cat, sector);
                                 return sub === SUBSECTOR_SIN_PROPIO_TREEMAP ? subs.length === 0 : subs.indexOf(sub) >= 0;
                             }
 
@@ -15242,6 +15317,8 @@
                             // es la misma con las dos agrupaciones.
                             function cambiarAgrupacionTreemapInversiones(modo) {
                                 agrupacionTreemapInversiones = AGRUPACIONES_TREEMAP_INVERSIONES.indexOf(modo) >= 0 ? modo : 'empresa';
+                                SUBSECTOR_SIN_PROPIO_TREEMAP = agrupacionTreemapInversiones === 'regiones' ? 'Sin país' : 'Sin subsector';
+                                subsectorTreemapInversiones = null;
                                 localStorage.setItem('agrupacionTreemapInversiones', agrupacionTreemapInversiones);
                                 sectorTreemapInversiones = null;
                                 empresaTreemapInversiones = null;
@@ -15272,6 +15349,8 @@
                             // Los de la agrupación: un edificio para empresas y una gráfica de pastel para sectores
                             const ICONO_EMPRESAS_TREEMAP = '<svg viewBox="0 0 18 16" width="21" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 15V2.5A1.5 1.5 0 0 1 4.5 1h6A1.5 1.5 0 0 1 12 2.5V15M12 6.5h2.5A1.5 1.5 0 0 1 16 8v7M1.5 15h15"/><path d="M6 4.5h3M6 7.5h3M6 10.5h3"/></svg>';
                             const ICONO_SECTORES_TREEMAP = '<svg viewBox="0 0 18 16" width="21" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.2a6.3 6.3 0 1 0 6.3 6.3H8z"/><path d="M10.2 0.8a6 6 0 0 1 6 6h-6z" fill="currentColor"/></svg>';
+                            // Regiones: un globo con su ecuador y un meridiano
+                            const ICONO_REGIONES_TREEMAP = '<svg viewBox="0 0 18 16" width="21" height="19" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="8" r="6.8"/><path d="M2.2 8h13.6M9 1.2c2 2 2.9 4.3 2.9 6.8S11 12.8 9 14.8M9 1.2C7 3.2 6.1 5.5 6.1 8S7 12.8 9 14.8"/></svg>';
                             const ICONO_ALTERNAR_TREEMAP = '<svg viewBox="0 0 12 16" width="9" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 4px; vertical-align: -1px;"><path d="M3 6l3-3 3 3M3 10l3 3 3-3"/></svg>';
 
                             // Pinta el título del portafolio: a la izquierda el "volver" (o sólo el nombre) y
@@ -16247,15 +16326,16 @@
                                         alElegir: cambiarToleranciaTreemapInversiones
                                     };
                                     const trozoAgrupacion = {
-                                        icono: porSector ? ICONO_SECTORES_TREEMAP : ICONO_EMPRESAS_TREEMAP,
-                                        etiqueta: porSector ? 'Sectores' : 'Empresas',
+                                        icono: porRegionesTreemap() ? ICONO_REGIONES_TREEMAP : porSector ? ICONO_SECTORES_TREEMAP : ICONO_EMPRESAS_TREEMAP,
+                                        etiqueta: porRegionesTreemap() ? 'Regiones' : porSector ? 'Sectores' : 'Empresas',
                                         alTocar: alternarAgrupacionTreemapInversiones
                                     };
                                     // Con sectores, el botón de al lado: cuadros ⇄ empresas dentro de su sector
                                     const trozoForma = porSector
                                         ? {
                                             icono: empresasEnSectores ? ICONO_EMPRESAS_EN_SECTORES_TREEMAP : ICONO_CUADROS_SECTORES_TREEMAP,
-                                            etiqueta: empresasEnSectores ? 'Empresas por sector' : 'Un cuadro por sector',
+                                            etiqueta: porRegionesTreemap() ? (empresasEnSectores ? 'Empresas por región' : 'Un cuadro por región')
+                                                : empresasEnSectores ? 'Empresas por sector' : 'Un cuadro por sector',
                                             alTocar: alternarFormaSectoresTreemap
                                         }
                                         : null;
@@ -17566,8 +17646,8 @@
                                     // dentro de una empresa.
                                     const unidadNivel = empresaAbierta ? ['compra', 'compras']
                                         : (esPortafolio && !cuentaAbierta && hayCapaCuentas) ? ['cuenta', 'cuentas']
-                                        : (sectoresEnCajas && !sectorAbierto) ? ['sector', 'sectores']
-                                        : (sectoresEnCajas && piezasSubDelSector) ? ['subsector', 'subsectores']
+                                        : (sectoresEnCajas && !sectorAbierto) ? (porRegionesTreemap() ? ['región', 'regiones'] : ['sector', 'sectores'])
+                                        : (sectoresEnCajas && piezasSubDelSector) ? (porRegionesTreemap() ? ['país', 'países'] : ['subsector', 'subsectores'])
                                         : cuadrosCuentasFin ? ['cuenta', 'cuentas']
                                         : catFinAbierta ? ['movimiento', 'movimientos']
                                         : (modoActivo ? modoActivo.unidad : null);
@@ -20179,6 +20259,22 @@
                                     } else {
                                         filas.push('Según: <b>a mano</b> (no se actualiza solo)');
                                     }
+                                } else if (p.tipo === 'pesos_regiones') {
+                                    const d = p.datos || {}, antes = p.antes || {};
+                                    filas.push(`Empresa: <b>${escaparHtml(p.nombre || '')}</b>${p.ticker ? ` [${escaparHtml(p.ticker)}]` : ''}`);
+                                    Object.entries(d.pesos || {}).sort((a, b) => b[1] - a[1]).forEach(([reg, pct]) => {
+                                        const previo = Object.keys(antes).find(k => llaveDivision(k) === llaveDivision(reg));
+                                        filas.push(`${escaparHtml(reg)}: ${previo !== undefined ? flecha(`${antes[previo]}%`, `${pct}%`) : `<b>${escaparHtml(String(pct))}%</b>`}`);
+                                    });
+                                    Object.keys(antes).filter(k => !Object.keys(d.pesos || {}).some(x => llaveDivision(x) === llaveDivision(k)))
+                                        .forEach(k => filas.push(`<span style="opacity:0.75">${escaparHtml(k)}: se quita (${escaparHtml(String(antes[k]))}%)</span>`));
+                                    if (d.cobertura) filas.push(`<b>Cubren sólo ${escaparHtml(String(d.cobertura))}% de sus ventas</b>`);
+                                    if (d.origen === 'segmentos') {
+                                        filas.push(`Según: ventas por región ${escaparHtml(String(d.anio || (d.cierre || '').slice(0, 4)))} (${d.fuente === 'sec' ? 'reporte a la SEC' : 'FMP'}); se actualiza con cada reporte anual`);
+                                        Object.entries(d.receta || {}).forEach(([seg, reg]) => filas.push(`<span style="opacity:0.75">${escaparHtml(seg)} → ${escaparHtml(reg || 'no cuenta')}</span>`));
+                                    } else {
+                                        filas.push('Según: <b>a mano</b> (no se actualiza solo)');
+                                    }
                                 } else if (p.tipo === 'clasificacion') {
                                     (p.cambios || []).forEach(x => filas.push(`${escaparHtml(x.ticker || '')}: ${x.automatica
                                         ? `<b>Automática</b>${x.antes ? ` (quita ${escaparHtml(x.antes)})` : ''}`
@@ -20341,7 +20437,7 @@
                             function propuestaQueCorrige(p) {
                                 const clave = x => x.tipo === 'cambio_movimiento' ? x.registro_id
                                     : x.tipo === 'mover_movimientos' ? x.origen_categoria_id
-                                    : x.tipo === 'cambio_categoria' || x.tipo === 'pesos_subsectores' ? x.categoria_id
+                                    : x.tipo === 'cambio_categoria' || x.tipo === 'pesos_subsectores' || x.tipo === 'pesos_regiones' ? x.categoria_id
                                     : x.tipo === 'cambio_cuenta' ? x.cuenta_id
                                     // Una sola tarjeta de avisos: la nueva sustituye a la que siga pendiente
                                     : x.tipo === 'avisos' ? 'avisos' : null;
@@ -20427,7 +20523,7 @@
                                     const estadoAvisos = await estadoAvisosTelefono();
                                     const { data, error } = await clienteSupabase.functions.invoke('asistente', {
                                         signal: controladorChat.signal,
-                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_seguir: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
+                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_regiones: true, con_seguir: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
                                     });
                                     if (error) {
                                         let cuerpo = {};
@@ -21287,6 +21383,20 @@
                                         detalle: noCuadran ? 'Ya no cuadran con sus subsectores: en el mapa va en partes iguales.'
                                             : `${ps.error} En el mapa se queda con los porcentajes de antes.`,
                                         primario: { texto: 'Arreglarlo', mensaje: `No se pudieron calcular los porcentajes de subsectores de ${nombre}: ${motivo} Revísalo y propónme cómo arreglarlo.` },
+                                        secundario: { texto: 'Ahora no', dias: 7 }
+                                    });
+                                });
+                                // 6c. Regiones que no se pudieron actualizar con su reporte
+                                cats.filter(c => c.tipo === 'inversion' && c.pesos_regiones && c.pesos_regiones.error).forEach(c => {
+                                    const pr = c.pesos_regiones;
+                                    const clave = `regiones:${c.id}:${pr.anio || ''}`;
+                                    if (!vigente(clave)) return;
+                                    const nombre = c.ticker || c.nombre;
+                                    avisos.push({
+                                        clave, categoria_id: c.id, etiqueta: 'Inversiones',
+                                        texto: `No pude actualizar las regiones de ${nombre}.`,
+                                        detalle: `${pr.error} En el mapa se queda con las de antes.`,
+                                        primario: { texto: 'Arreglarlo', mensaje: `No se pudieron actualizar las regiones de ${nombre}: ${pr.error} Revísalo y propónme cómo arreglarlo.` },
                                         secundario: { texto: 'Ahora no', dias: 7 }
                                     });
                                 });
@@ -23116,6 +23226,8 @@
                                                 && llaveDivision(Object.keys(p.datos.pesos)[0]) === llaveDivision(claves[0])))
                                         ? await clienteSupabase.from('categorias').update({ pesos_subsectores: p.datos }).eq('id', p.categoria_id)
                                         : { falta: `Primero confirma los subsectores de ${p.nombre || 'la empresa'}.` };
+                                } else if (p.tipo === 'pesos_regiones') {
+                                    res = await clienteSupabase.from('categorias').update({ pesos_regiones: p.datos }).eq('id', p.categoria_id);
                                 } else if (p.tipo === 'clasificacion') {
                                     res = {};
                                     for (const x of (p.cambios || [])) {

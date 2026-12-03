@@ -66,6 +66,14 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   Si el usuario pega la revisión de la otra IA, el asistente deja las tarjetas (recetas con los segmentos; a mano sólo lo que no sale de ellos).
   Sin límite de empresas: las hace por tandas (los segmentos se bajan de 4 en 4) y, si la función se acerca a su tiempo
   máximo (`SEGUNDOS_TANDAS`), responde `continuar` y la app (`con_seguir`) le pide seguir sola en otro mensaje.
+  Regiones geográficas (de dónde salen las ventas, para diversificar por geografía): `categorias.pesos_regiones`, igual que
+  los porcentajes de subsectores pero sin otra columna (las llaves de `pesos` son las regiones: "Región" de la lista fija
+  `REGIONES` de `regiones.ts`, o "Región › País" si el reporte separa ese país; en una región con países, lo demás va en
+  "Sin desglose"). Las propone `proponer_pesos_regiones` con receta (región del reporte → región; cálculo puro en
+  `regiones.ts`) con las ventas por región de FMP (revenue-geographic-segmentation) o del XBRL de la SEC (`regionesDeXbrl`
+  en `sec.ts`), o a mano; el modo `pesos` las recalcula con cada reporte. `listado_regiones` arma el listado para otra IA
+  (`PROMPT_REGIONES`, correcciones con `CORRECCIONES_REGIONES`). En el mapa, la agrupación del título cicla Empresas →
+  Sectores → Regiones (globo): regiones arriba y países dentro; la ficha de la categoría las enseña.
   Cuándo reporta cada empresa: el modo `pesos` (una vez al día; la app lo llama si hay empresas, con o sin receta) guarda en
   `perfiles_empresas.proximos_reportes` la agenda de Finnhub (trimestre y año fiscal; el anual es el T4, o aproximado si
   todavía no sale), cada semana o en cuanto pasa el que venía (`proximosReportes`/`textoReportes` en `pesos.ts`). Sale en
