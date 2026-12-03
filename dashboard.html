@@ -5368,8 +5368,12 @@
                                     const MACRO_AMERICAS_EEUU = 'Américas con EE. UU.';
                                     const MACRO_RESTO = 'Resto del mundo';
                                     const MACROS_CON_SUBREGIONES = [MACRO_AMERICAS_EEUU, MACRO_RESTO];
-                                    const todaRegion = (r) => r === 'Américas' ? 'Todas las Américas' : r === 'Resto del mundo' ? 'Todo el resto del mundo' : `Toda ${r}`;
-                                    const NOMBRES_TODA_REGION = new Set(['Norteamérica', 'Latinoamérica', 'Américas', 'Europa', 'Medio Oriente y África', 'EMEA', 'Asia-Pacífico', 'Resto del mundo'].map(todaRegion));
+                                    // Fuera de Estados Unidos, lo que queda de Norteamérica o de América ya no lo incluye
+                                    const SIN_EEUU = { 'Norteamérica': 'Canadá y México', 'Américas': 'Resto de América' };
+                                    const todaRegion = (r) => r === 'Américas' ? 'Todas las Américas' : r === 'Resto del mundo' ? 'Todo el resto del mundo'
+                                        : Object.values(SIN_EEUU).indexOf(r) >= 0 ? `${r} sin desglose` : `Toda ${r}`;
+                                    const NOMBRES_TODA_REGION = new Set(['Norteamérica', 'Latinoamérica', 'Américas', 'Europa', 'Medio Oriente y África', 'EMEA', 'Asia-Pacífico', 'Resto del mundo',
+                                        ...Object.values(SIN_EEUU)].map(todaRegion));
                                     const llavePais = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
                                     const PAISES_EEUU = ['estadosunidos', 'eeuu', 'eua', 'usa', 'unitedstates', 'us'];
                                     const esEeuu = (pais) => !!pais && PAISES_EEUU.indexOf(llavePais(pais)) >= 0;
@@ -5396,6 +5400,7 @@
                                             } else if (region === 'EMEA' && pais) {
                                                 sub = PAISES_MEDIO_ORIENTE_AFRICA.indexOf(llavePais(pais)) >= 0 ? 'Medio Oriente y África' : 'Europa';
                                             } else if (region === 'Resto del mundo') { sub = todaRegion(region); enPais = null; }
+                                            if (macro === MACRO_RESTO && SIN_EEUU[sub]) sub = SIN_EEUU[sub];
                                             const clave = [macro, sub || '', enPais || ''].join('|');
                                             if (!juntas[clave]) juntas[clave] = { macro, sub: sub || null, pais: enPais || null, peso: 0 };
                                             juntas[clave].peso += pesos[k];
