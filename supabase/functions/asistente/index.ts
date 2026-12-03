@@ -5676,7 +5676,18 @@ Deno.serve(async (req) => {
       // llegará como resultado de esa herramienta en el siguiente mensaje. Los resultados de las
       // demás herramientas de este mismo turno viajan con ellas para mandarse juntos después.
       const usosPregunta = (r.content as Json[]).filter((b) => b.type === "tool_use" && b.name === "preguntar_al_usuario");
-      const limpias = usosPregunta.length === 1 ? limpiarPreguntas(usosPregunta[0].input) : null;
+      let limpias = usosPregunta.length === 1 ? limpiarPreguntas(usosPregunta[0].input) : null;
+      // Preguntar sin haber escrito nada en este turno dejaba al usuario sin respuesta ("¿cómo voy con el agua?"
+      // y sólo salía la tarjeta): una vez por turno se le regresa para que conteste primero
+      let sinTextoAntes = false;
+      if (limpias && !extras.exigioTexto) {
+        const conTexto = (m: Json) => (Array.isArray(m?.content) ? m.content : []).some((x: Json) => x.type === "text" && String(x.text ?? "").trim());
+        if (!nuevos.some((m: Json) => m.role === "assistant" && conTexto(m))) {
+          extras.exigioTexto = true;
+          sinTextoAntes = true;
+          limpias = null;
+        }
+      }
 
       // Los segmentos de varias empresas se piden a la vez (de 4 en 4): uno por uno, una tanda tardaba un minuto
       const usosPesos = (r.content as Json[]).filter((b) => b.type === "tool_use" && b.name === "proponer_pesos_subsectores");
@@ -5692,7 +5703,8 @@ Deno.serve(async (req) => {
       for (const b of r.content as Json[]) {
         if (b.type !== "tool_use") continue;
         if (b.name === "preguntar_al_usuario") {
-          if (!limpias) resultados.push({ type: "tool_result", tool_use_id: b.id, content: "Preguntas no válidas: usa una sola llamada con 1 a 4 preguntas de 1 a 4 opciones.", is_error: true });
+          if (sinTextoAntes) resultados.push({ type: "tool_result", tool_use_id: b.id, content: "No se mostró: todavía no le has contestado nada. Escribe primero la respuesta (lo que preguntó, con cifras si las hay, o una o dos frases de contexto) y en ese mismo mensaje vuelve a llamar preguntar_al_usuario.", is_error: true });
+          else if (!limpias) resultados.push({ type: "tool_result", tool_use_id: b.id, content: "Preguntas no válidas: usa una sola llamada con 1 a 4 preguntas de 1 a 4 opciones.", is_error: true });
           continue;
         }
         const res = await ejecutarHerramienta(sb, userId, zona, catalogo, b.name, b.input ?? {}, propuestas, cambiosMemoria, listas, extras);
