@@ -5360,40 +5360,44 @@
                                         return salida;
                                     }
                                     const SIN_DESGLOSE_REGION = 'Sin desglose';
-                                    // El mapa por regiones va en tres niveles: Américas, EMEA, Asia-Pacífico y Resto del mundo arriba;
-                                    // dentro, Norteamérica, Latinoamérica, Europa y Medio Oriente y África; y dentro, los países.
-                                    // Lo que la empresa no separa más va en "Toda <región>" ("Toda EMEA", "Toda Latinoamérica").
-                                    const MACRO_DE_REGION = {
-                                        'Norteamérica': 'Américas', 'Latinoamérica': 'Américas', 'Américas': 'Américas',
-                                        'Europa': 'EMEA', 'Medio Oriente y África': 'EMEA', 'EMEA': 'EMEA',
-                                        'Asia-Pacífico': 'Asia-Pacífico', 'Resto del mundo': 'Resto del mundo'
-                                    };
-                                    const MACROS_CON_SUBREGIONES = ['Américas', 'EMEA'];
-                                    // Lo que la empresa no separa más dentro de una región se llama con la región: "Toda Latinoamérica"
+                                    // El mapa por regiones va en tres niveles. Arriba, Estados Unidos y el Resto del mundo (todo lo que
+                                    // no es Estados Unidos), más "Américas con EE. UU." para lo que la empresa no separa de Estados
+                                    // Unidos ("Americas", "North America"). Dentro del resto, sus regiones (Latinoamérica, Europa,
+                                    // Asia-Pacífico...) y dentro, los países. Lo que no separa más va en "Toda <región>".
+                                    const MACRO_EEUU = 'Estados Unidos';
+                                    const MACRO_AMERICAS_EEUU = 'Américas con EE. UU.';
+                                    const MACRO_RESTO = 'Resto del mundo';
+                                    const MACROS_CON_SUBREGIONES = [MACRO_AMERICAS_EEUU, MACRO_RESTO];
                                     const todaRegion = (r) => r === 'Américas' ? 'Todas las Américas' : r === 'Resto del mundo' ? 'Todo el resto del mundo' : `Toda ${r}`;
-                                    const NOMBRES_TODA_REGION = new Set(Object.keys(MACRO_DE_REGION).map(todaRegion));
+                                    const NOMBRES_TODA_REGION = new Set(['Norteamérica', 'Latinoamérica', 'Américas', 'Europa', 'Medio Oriente y África', 'EMEA', 'Asia-Pacífico', 'Resto del mundo'].map(todaRegion));
                                     const llavePais = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
-                                    const PAISES_NORTEAMERICA = ['estadosunidos', 'eeuu', 'eua', 'usa', 'unitedstates', 'us', 'canada'];
+                                    const PAISES_EEUU = ['estadosunidos', 'eeuu', 'eua', 'usa', 'unitedstates', 'us'];
+                                    const esEeuu = (pais) => !!pais && PAISES_EEUU.indexOf(llavePais(pais)) >= 0;
                                     const PAISES_MEDIO_ORIENTE_AFRICA = ['arabiasaudita', 'saudiarabia', 'emiratosarabesunidos', 'emiratos', 'unitedarabemirates', 'uae',
                                         'israel', 'qatar', 'catar', 'kuwait', 'turquia', 'turkey', 'egipto', 'egypt', 'sudafrica', 'southafrica', 'nigeria',
                                         'kenia', 'kenya', 'marruecos', 'morocco', 'africa', 'medioriente', 'middleeast'];
-                                    // Las partes de una empresa: { macro, sub, pais, peso }. sub es la subregión (Américas y EMEA)
-                                    // o el país (Asia-Pacífico, Resto del mundo); pais sólo va dentro de una subregión.
+                                    // Las partes de una empresa: { macro, sub, pais, peso }. sub es la región dentro de la de arriba
+                                    // (null en Estados Unidos) y pais, el país dentro de ella.
                                     function partesRegionesDeCategoria(cat) {
                                         const pesos = pesosRegionesDeCategoria(cat);
+                                        // Si separa Estados Unidos, lo demás de América ya no es Estados Unidos (Google: "Other Americas")
+                                        const conEeuu = Object.keys(pesos).some(k => esEeuu(k.split(' › ')[1]));
                                         const juntas = {};
                                         Object.keys(pesos).forEach(k => {
                                             const [region, crudo] = k.split(' › ');
-                                            let pais = crudo && crudo !== SIN_DESGLOSE_REGION ? crudo : null;
-                                            const macro = MACRO_DE_REGION[region] || region;
-                                            let sub;
-                                            if (MACROS_CON_SUBREGIONES.indexOf(macro) < 0) { sub = pais || todaRegion(macro); pais = null; }
-                                            else if (region !== macro) sub = region;
-                                            else if (!pais) sub = todaRegion(macro);
-                                            else if (macro === 'Américas') sub = PAISES_NORTEAMERICA.indexOf(llavePais(pais)) >= 0 ? 'Norteamérica' : 'Latinoamérica';
-                                            else sub = PAISES_MEDIO_ORIENTE_AFRICA.indexOf(llavePais(pais)) >= 0 ? 'Medio Oriente y África' : 'Europa';
-                                            const clave = [macro, sub || '', pais || ''].join('|');
-                                            if (!juntas[clave]) juntas[clave] = { macro, sub: sub || null, pais, peso: 0 };
+                                            const pais = crudo && crudo !== SIN_DESGLOSE_REGION ? crudo : null;
+                                            const americana = region === 'Norteamérica' || region === 'Américas';
+                                            let macro = MACRO_RESTO, sub = region, enPais = pais;
+                                            if (americana && esEeuu(pais)) { macro = MACRO_EEUU; sub = null; enPais = null; }
+                                            else if (americana && !pais && !conEeuu) {
+                                                macro = MACRO_AMERICAS_EEUU; sub = region === 'Américas' ? todaRegion('Américas') : region;
+                                            } else if (region === 'Américas' && pais) {
+                                                sub = llavePais(pais) === 'canada' ? 'Norteamérica' : 'Latinoamérica';
+                                            } else if (region === 'EMEA' && pais) {
+                                                sub = PAISES_MEDIO_ORIENTE_AFRICA.indexOf(llavePais(pais)) >= 0 ? 'Medio Oriente y África' : 'Europa';
+                                            } else if (region === 'Resto del mundo') { sub = todaRegion(region); enPais = null; }
+                                            const clave = [macro, sub || '', enPais || ''].join('|');
+                                            if (!juntas[clave]) juntas[clave] = { macro, sub: sub || null, pais: enPais || null, peso: 0 };
                                             juntas[clave].peso += pesos[k];
                                         });
                                         return Object.keys(juntas).map(k => juntas[k]);
