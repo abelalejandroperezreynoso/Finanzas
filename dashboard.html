@@ -20980,6 +20980,31 @@
                                         // Cómo sigues va antes que los hábitos
                                         if (seguimiento) pendSalud.unshift(aviso); else pendSalud.push(aviso);
                                     };
+                                    // Alimentación ya anotada hoy a medias: recuerda la comida que falta cuando ya pasó su hora
+                                    // ("Todavía no" deja la comida sin anotar; "Nada" la anota como "nada")
+                                    if (esCategoriaComidas(c) && tiene.has(hoy)) {
+                                        const previo = comidasDelDia(c.id, hoy);
+                                        if (!previo || /^no hubo|^no comi/i.test(normRegistro(previo.descripcion))) return;
+                                        const HORA_COMIDA = [12, 18, 21];
+                                        const faltan = COMIDAS_REGISTRO.map(([n], i) => i).filter(i => !previo.partes[i] && hoyDate.getHours() >= HORA_COMIDA[i]);
+                                        if (!faltan.length) return;
+                                        const nombres = faltan.map(i => `la ${COMIDAS_REGISTRO[i][0].toLowerCase()}`);
+                                        const clave = `salud2:${c.id}:${hoy}:${faltan.join('')}`;
+                                        if (!vigente(clave)) return;
+                                        const anotadas = COMIDAS_REGISTRO.filter((_, i) => previo.partes[i] && !NADA_COMIDA.test(previo.partes[i])).map(([n]) => n.toLowerCase());
+                                        // "No comí": cada comida que falta queda como "nada", sin pasar por la IA
+                                        const partes = previo.partes.map((t, i) => faltan.includes(i) ? 'nada' : t);
+                                        const descripcion = COMIDAS_REGISTRO.map(([n], i) => partes[i] ? `${n}: ${partes[i]}` : '').filter(Boolean).join('. ');
+                                        pendSalud.push({
+                                            clave, categoria_id: c.id, salud: true, etiqueta: 'Salud',
+                                            texto: `Te falta anotar ${nombres.join(' y ')} en ${c.nombre}.`,
+                                            detalle: anotadas.length ? `Ya anotaste: ${anotadas.join(' y ')}.` : '',
+                                            registrar: { categoria_id: c.id, dia: hoy },
+                                            primario: { texto: 'Registrar', mensaje: `Quiero completar ${c.nombre} de hoy.` },
+                                            secundario: { texto: 'No comí', completarComidas: { id: previo.id, descripcion } }
+                                        });
+                                        return;
+                                    }
                                     // Una enfermedad no se agenda: no "toca" cada tantos días ni a diario (la diarrea salía
                                     // como "tocaba el 7 nov." por ir cada 2 días). Sólo se le pregunta cómo sigues, abajo,
                                     // salvo que el usuario le haya puesto el aviso diario.
@@ -21539,6 +21564,7 @@
                                 const a = avisosMostrados[i];
                                 if (!a) return;
                                 if (a.secundario.registrarCero) return registrarNoHuboAsistente(a);
+                                if (a.secundario.completarComidas) return completarComidasAsistente(a);
                                 if (a.secundario.mensaje) return tomarAvisoAsistente(i, a.secundario.mensaje);
                                 const descartados = avisosDescartados();
                                 descartados[a.clave] = a.secundario.dias ? Date.now() + a.secundario.dias * 86400000 : 0;
@@ -21587,6 +21613,20 @@
                                 (data || []).forEach((r, k) => datosSalud.unshift({ id: r.id, categoria_id, fecha: r.fecha || filas[k].fecha, cantidad: 0, descripcion: 'No hubo' }));
                                 pintarChatAsistente(true);
                                 refrescarTodo().catch(e => console.warn('Refrescar tras No hubo', e));
+                            }
+
+                            // "No comí" en la comida que falta: se anota como "nada" en el registro de hoy
+                            async function completarComidasAsistente(a) {
+                                const { id, descripcion } = a.secundario.completarComidas;
+                                const { error } = await clienteSupabase.from('registros').update({ descripcion }).eq('id', id);
+                                if (error) {
+                                    await alertaIos({ titulo: 'No se pudo guardar', mensaje: explicarFalloAlGuardar(error, 'el registro') });
+                                    return;
+                                }
+                                const r = (datosSalud || []).find(x => String(x.id) === String(id));
+                                if (r) r.descripcion = descripcion;
+                                pintarChatAsistente(true);
+                                refrescarTodo().catch(e => console.warn('Refrescar tras No comí', e));
                             }
 
                             function tomarAvisoAsistente(i, mensajePropio) {
@@ -22598,7 +22638,7 @@
                                     suyos.forEach(r => {
                                         const m = String(r.descripcion || '').match(new RegExp(`${nombre}\\s*:\\s*([^.\\n]+)`, 'i'));
                                         const t = m ? m[1].trim() : '';
-                                        if (!t || t.length > 60) return;
+                                        if (!t || t.length > 60 || NADA_COMIDA.test(t)) return;
                                         const clave = normRegistro(t);
                                         const v = cuenta.get(clave) || { t, n: 0 };
                                         v.n++;
@@ -22646,11 +22686,12 @@
                                 item.opcionesComidas.forEach((suyas, i) => {
                                     const k = 2 + i;
                                     const ya = previo && previo.partes[i] ? mayusculaComida(previo.partes[i]) : '';
-                                    const opciones = [...new Set([ya, ...suyas].filter(Boolean))].slice(0, 3);
+                                    const yaNada = NADA_COMIDA.test(ya);
+                                    const opciones = [...new Set([yaNada ? '' : ya, ...suyas].filter(Boolean))].slice(0, 3);
                                     item.preguntas[k].opciones = [...opciones, ...(hoyComidas && i > 0 ? [TODAVIA_COMIDA] : []), 'Nada'];
                                     const r = item.respuestas[k];
                                     const contestada = r && ((r.texto && r.texto.trim()) || (r.opcion !== null && r.opcion !== undefined && !r.dePrevio));
-                                    if (ya && !contestada) item.respuestas[k] = { opcion: 0, texto: '', dePrevio: true };
+                                    if (ya && !contestada) item.respuestas[k] = { opcion: yaNada ? item.preguntas[k].opciones.length - 1 : 0, texto: '', dePrevio: true };
                                     else if (!contestada) item.respuestas[k] = { opcion: null, texto: '' };
                                     if (!ya && primeraFalta === null) primeraFalta = k;
                                 });
@@ -22838,10 +22879,12 @@
                                         let v = resp(2 + i).replace(/[.\s]+$/, '');
                                         if (v === TODAVIA_COMIDA) v = previoComidas ? previoComidas.partes[i] : '';
                                         return [n, v];
-                                    }).filter(([, v]) => v && !NADA_COMIDA.test(v))
+                                    }).filter(([, v]) => v)
                                     : null;
                                 const todasNada = item.comidas && COMIDAS_REGISTRO.every((_, i) => NADA_COMIDA.test(resp(2 + i)));
-                                const descComidas = comidas ? (comidas.map(([n, v]) => `${n}: ${v[0].toLowerCase()}${v.slice(1)}`).join('. ') || (todasNada ? 'No comió' : '')) : '';
+                                // "Nada" se anota ("Tarde: nada") para que no quede como pendiente; si no comió nada en todo el día, "No comió"
+                                const descComidas = !comidas ? '' : todasNada ? 'No comió'
+                                    : comidas.map(([n, v]) => `${n}: ${NADA_COMIDA.test(v) ? 'nada' : v[0].toLowerCase() + v.slice(1)}`).join('. ');
                                 const detalle = item.comidas
                                     ? (previoComidas
                                         ? `- Ese día ya tiene registro (id ${previoComidas.id}, descripción "${previoComidas.descripcion}"): no crees otro. Propón con proponer_cambio_movimiento sólo la descripción nueva: "${descComidas}" (ya armada por la app: úsala tal cual).`
@@ -22860,7 +22903,7 @@
                                     + `- ${item.sueno ? 'Día en que despertó (la fecha del registro)' : 'Cuándo'}: ${cuando}${dia ? ` (${dia})` : ''}${item.sueno ? '' : ' (lo elegí yo: úsalo tal cual, no me lo preguntes)'}\n`
                                     + detalle + `\n${notaHoraAsistente()}`;
                                 item.estado = 'respondida';
-                                const resumen = item.comidas ? (COMIDAS_REGISTRO.map(([n], i) => `${n}: ${resp(2 + i) === TODAVIA_COMIDA && !(previoComidas && previoComidas.partes[i]) ? 'todavía no' : (comidas.find(c => c[0] === n) || [, 'nada'])[1]}`).join('\n')) : item.medicamento ? `${resp(2)}\nTomó: ${resp(3)}` : item.sueno ? (sueno ? `${sueno.texto} (${Math.floor(sueno.horas)} h${Math.round((sueno.horas % 1) * 60) ? ` ${Math.round((sueno.horas % 1) * 60)} min` : ''})` : `${resp(2)} a ${resp(3)}`) : resp(2);
+                                const resumen = item.comidas ? (COMIDAS_REGISTRO.map(([n], i) => `${n}: ${resp(2 + i) === TODAVIA_COMIDA && !(previoComidas && previoComidas.partes[i]) ? 'todavía no' : (comidas.find(c => c[0] === n) || [, 'todavía no'])[1]}`).join('\n')) : item.medicamento ? `${resp(2)}\nTomó: ${resp(3)}` : item.sueno ? (sueno ? `${sueno.texto} (${Math.floor(sueno.horas)} h${Math.round((sueno.horas % 1) * 60) ? ` ${Math.round((sueno.horas % 1) * 60)} min` : ''})` : `${resp(2)} a ${resp(3)}`) : resp(2);
                                 const burbuja = { rol: 'usuario', texto: `Registrar: ${resp(0)} · ${cuando}\n${resumen}` };
                                 chatUi.push(burbuja);
                                 const mensaje = { role: 'user', content: contenidoConPendientes([{ type: 'text', text: textoApi }]) };
