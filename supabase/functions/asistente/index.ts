@@ -18,7 +18,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
-import { regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
+import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
 import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
 import { GICS, SUBINDUSTRIAS_GICS, sectorDeSubindustria } from "./gics.ts";
@@ -1713,7 +1713,8 @@ async function leerSec(url: string, json: boolean): Promise<Json> {
 async function segmentosSec(ticker: string): Promise<{ seg: Segmentos & { total: number } } | { error: string }> {
   const t = String(ticker).trim().toUpperCase();
   const guardado = cacheReportes.get(`sec:${t}`);
-  if (guardado && Date.now() - guardado.t < 12 * 3_600_000) return guardado.d;
+  // Sólo si ya se leyeron también sus regiones (antes se guardaban sólo los segmentos)
+  if (guardado && Date.now() - guardado.t < 12 * 3_600_000 && cacheReportes.has(`secgeo:${t}`)) return guardado.d;
   try {
     let mapa = cacheReportes.get("sec:tickers");
     if (!mapa || Date.now() - mapa.t > 24 * 3_600_000) {
@@ -1756,7 +1757,20 @@ async function regionesEmpresa(sb: SupabaseClient, ticker: string, fuente?: stri
   Promise<{ seg: Segmentos; fuente: "fmp" | "sec"; total: number | null } | { error: string; limite?: boolean }> {
   if (fuente !== "sec") {
     const f = await segmentosFmp(sb, ticker, true);
-    if (!("error" in f)) return { seg: f.seg, fuente: "fmp", total: await ventasTotalesFmp(sb, ticker, f.seg) };
+    if (!("error" in f)) {
+      const total = await ventasTotalesFmp(sb, ticker, f.seg);
+      // Si lo de FMP no son regiones (Chevron: Upstream y Downstream) o cubre poco de sus ventas (Coca-Cola sin Europa,
+      // Amazon sin AWS), la SEC, si a ella le cuadra mejor
+      const suma = f.seg.partes.reduce((t, [, n]) => t + n, 0);
+      const regiones = f.seg.partes.filter(([n]) => pareceRegion(n)).reduce((t, [, n]) => t + n, 0);
+      const flojo = regiones < suma * 0.5 || (total !== null && suma < total * 0.9);
+      if (fuente !== "fmp" && flojo) {
+        const s = await regionesSec(ticker);
+        const sumaS = "error" in s ? 0 : s.seg.partes.reduce((t, [, n]) => t + n, 0);
+        if (!("error" in s) && (regiones < suma * 0.5 || sumaS / s.seg.total > (total ? suma / total : 0) + 0.05)) return { seg: s.seg, fuente: "sec", total: s.seg.total };
+      }
+      return { seg: f.seg, fuente: "fmp", total };
+    }
     if (fuente === "fmp") return f;
     const s = await regionesSec(ticker);
     if (!("error" in s)) return { seg: s.seg, fuente: "sec", total: s.seg.total };
@@ -3226,9 +3240,9 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       } else {
         if (!c.ticker) return { texto: "Sin ticker no hay ventas por región: propón pesos a mano.", error: true };
         const r = await regionesEmpresa(sb, c.ticker, entrada.fuente === "sec" || entrada.fuente === "fmp" ? entrada.fuente : undefined);
-        if ("error" in r) return { texto: `${r.error} Dile este motivo tal cual, entre comillas. Si sabes de su reporte anual cómo se reparten sus ventas por región (o él te las da), propónlas con pesos y dile que son a mano.`, error: true };
+        if ("error" in r) return { texto: `${r.error} Si la empresa vende sólo en su país (no reporta regiones porque todo es local: aseguradoras de salud de EE. UU., eléctricas, restaurantes o embotelladoras regionales), propónla en esta misma respuesta con pesos a mano al 100% en su país ("Norteamérica › Estados Unidos") y dile por qué en una línea. Si no, dile este motivo tal cual, entre comillas; si sabes de su reporte anual cómo se reparten sus ventas por región (o él te las da), propónlas con pesos y dile que son a mano.`, error: true };
         const lista = `Ventas por región de ${c.ticker} (${r.fuente === "sec" ? "de su reporte anual a la SEC" : "de FMP"}) en su año fiscal ${r.seg.anio ?? r.seg.cierre.slice(0, 4)} (cierre ${r.seg.cierre}): ${textoSegmentos(r.seg)}. ` +
-          `${r.fuente === "fmp" && entrada.fuente !== "fmp" ? "Si no separan lo que pide, prueba con fuente \"sec\". " : entrada.fuente !== "sec" ? "" : "Si no dan lo que pide, prueba con fuente \"fmp\". "}` +
+          `${r.fuente === "fmp" && entrada.fuente !== "fmp" ? "Si no son regiones (son negocios, como Upstream y Downstream) o no separan lo que pide, vuelve a llamar con fuente \"sec\" antes de rendirte. " : entrada.fuente !== "sec" ? "" : "Si no dan lo que pide, prueba con fuente \"fmp\". "}` +
           `Hoy tiene: ${previo?.pesos ? Object.entries(previo.pesos).map(([k, n]) => `${k} ${n}%`).join(", ") : "ninguna"}. Regiones que ya usa en otras empresas: ${usadas.join(", ") || "ninguna"}.`;
         if (!entrada.receta || typeof entrada.receta !== "object") {
           (extras.pesosPendientes ??= new Map()).set(pendiente, `${nombre} (regiones)`);

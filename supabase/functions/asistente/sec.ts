@@ -174,45 +174,87 @@ const PAISES: Record<string, string> = {
   US: "United States", CN: "China", JP: "Japan", GB: "United Kingdom", DE: "Germany", FR: "France", CA: "Canada", MX: "Mexico",
   BR: "Brazil", IN: "India", KR: "South Korea", TW: "Taiwan", IE: "Ireland", NL: "Netherlands", CH: "Switzerland", AU: "Australia",
   SG: "Singapore", HK: "Hong Kong", IT: "Italy", ES: "Spain", SE: "Sweden", IL: "Israel", AR: "Argentina", CL: "Chile", CO: "Colombia",
+  LU: "Luxembourg", MY: "Malaysia", PH: "Philippines", TH: "Thailand", VN: "Vietnam", ID: "Indonesia", BE: "Belgium", DK: "Denmark",
+  NO: "Norway", FI: "Finland", AT: "Austria", PL: "Poland", RU: "Russia", ZA: "South Africa", AE: "United Arab Emirates",
+  SA: "Saudi Arabia", TR: "Turkey", NZ: "New Zealand", PE: "Peru",
 };
 const EJE_GEOGRAFICO = /Geograph|CountryAxis|Region/i;
-const nombreRegion = (miembro: string) => /^country:[A-Z]{2}$/.test(miembro) ? (PAISES[miembro.slice(8)] ?? miembro.slice(8)) : nombreMiembro(miembro);
+const nombreRegion = (miembro: string) => /^country:[A-Z]{2}$/.test(miembro) ? (PAISES[miembro.slice(8)] ?? miembro.slice(8)) : nombreMiembro(miembro).replace(/\s*Member$/, "");
 
-// Ventas por región geográfica del último año fiscal: el eje geográfico (por país o región) o, si la empresa se
-// organiza por regiones (Apple: Americas, Europe, Greater China), sus segmentos cuando todos son regiones.
-// De las formas que haya, la que cubre casi todo y separa en más partes.
+// Si un nombre es sólo geografía ("Greater China Segment", "Rest of Asia Pacific"), no un negocio con región
+// ("US Consumer Services", "International Operated Markets")
+const PALABRAS_GEO = new Set(("americas america north south latin central europe european middle east africa asia pacific apac emea greater china japan " +
+  "rest of other countries country international us u.s. usa united states kingdom canada mexico brazil argentina chile colombia peru and excluding " +
+  "the world domestic foreign non including korea taiwan india germany france italy spain netherlands switzerland ireland australia singapore hong kong " +
+  "southeast western eastern northern hemisphere continental uk nordics nordic oceania caribbean all operated market markets developmental licensed corporate " + Object.values(PAISES).join(" ")).toLowerCase().split(/\s+/));
+export function pareceRegion(nombre: string): boolean {
+  const palabras = nombre.toLowerCase().replace(/[,&\-()/]/g, " ").replace(/\b(segments?|regions?|member|total)\b/g, " ").split(/\s+/).filter(Boolean);
+  return palabras.length > 0 && palabras.every((w) => PALABRAS_GEO.has(w));
+}
+
+// Cuando el mismo eje trae dos repartos a la vez (3M: Americas, EMEA y Asia Pacific, y además Estados Unidos y China),
+// el grupo de partes que suma exactamente las ventas; de varios, el de más partes (Broadcom: por país). null si ninguno
+function particionExacta(partes: [string, number][], total: number): [string, number][] | null {
+  const n = partes.length;
+  if (n < 2 || n > 18) return null;
+  let mejor: { error: number; partes: [string, number][] } | null = null;
+  for (let mask = 3; mask < (1 << n); mask++) {
+    if ((mask & (mask - 1)) === 0) continue;
+    let suma = 0, cuantas = 0;
+    for (let j = 0; j < n; j++) if (mask & (1 << j)) { suma += partes[j][1]; cuantas++; }
+    // Primero el que cuadra más exacto (una región y su país juntos pueden cuadrar casi por casualidad); luego el de más partes
+    const error = Math.round(Math.abs(suma - total) / total * 5000);
+    if (error <= 25 && (!mejor || error < mejor.error || (error === mejor.error && cuantas > mejor.partes.length))) {
+      mejor = { error, partes: partes.filter((_, j) => mask & (1 << j)) };
+    }
+  }
+  return mejor?.partes ?? null;
+}
+
+// Ventas por región geográfica del último año fiscal: el eje geográfico (por país o región, a veces cruzado con el de
+// segmentos: se toma el miembro que junta todos) o, si la empresa se organiza por regiones (Apple: Americas, Europe,
+// Greater China), sus segmentos cuando todos son regiones. Cada concepto de ventas va aparte (Oracle da por región
+// las ventas a clientes y por país las ventas totales). De las formas que haya, la que cubre casi todo y separa en más partes.
 export function regionesDeXbrl(xml: string): SegmentosSec | null {
   const base = leerXbrl(xml);
   if (!base) return null;
   const { contextos, hechos, cierre, inicio, total } = base;
-  const porCombinacion = new Map<string, Map<string, Map<string, { v: number; r: number }>>>();
+  const porCombinacion = new Map<string, { geo: boolean; partes: Map<string, { v: number; r: number }> }>();
   for (const h of hechos) {
     const k = contextos.get(h.ctx)!;
     if (k.e !== cierre || k.s !== inicio || k.tipado || !k.dims.length) continue;
     const externa = k.dims.some(([eje, m]) => EXTERNAS[eje]?.test(m));
     const rango = externa ? 2 : k.dims.some(([eje]) => eje === "srt:ConsolidationItemsAxis") ? 0 : 1;
-    const dims = k.dims.filter(([eje, m]) => !(NEUTROS[eje] && NEUTROS[eje].test(m)) && !EXTERNAS[eje]?.test(m));
-    // Sólo un eje: el geográfico, o el de segmentos (se queda si todas sus partes resultan regiones)
-    if (dims.length !== 1) continue;
-    const [eje, miembro] = dims[0];
-    const geo = EJE_GEOGRAFICO.test(eje);
-    if (!geo && !/SegmentsAxis$/.test(eje)) continue;
-    const nombre = nombreRegion(miembro);
-    if (!geo && !REGIONES.test(nombre)) continue;
-    const delCombo = porCombinacion.get(eje) ?? new Map();
-    const porConcepto = delCombo.get(nombre) ?? new Map();
-    if ((porConcepto.get(h.c)?.r ?? -1) <= rango) porConcepto.set(h.c, { v: h.v, r: rango });
-    delCombo.set(nombre, porConcepto);
-    porCombinacion.set(eje, delCombo);
+    // Roblox marca sus ventas por región también como "concentración de riesgo": eso no es otro reparto
+    const dims = k.dims.filter(([eje, m]) => !(NEUTROS[eje] && NEUTROS[eje].test(m)) && !EXTERNAS[eje]?.test(m) && eje !== "srt:ConsolidationItemsAxis"
+      && !/ConcentrationRisk/.test(eje));
+    let region: [string, string] | undefined, resto = "", geo = true;
+    if (dims.length === 1) {
+      region = dims[0];
+      geo = EJE_GEOGRAFICO.test(region[0]);
+      if (!geo && !/SegmentsAxis$/.test(region[0])) continue;
+    } else if (dims.length === 2) {
+      // Región cruzada con segmento: una combinación por cada miembro del segmento
+      region = dims.find(([eje]) => EJE_GEOGRAFICO.test(eje));
+      const otro = dims.find((d) => d !== region);
+      if (!region || !otro || !/SegmentsAxis$/.test(otro[0])) continue;
+      resto = `|${otro[0]}=${otro[1]}`;
+    } else continue;
+    const nombre = nombreRegion(region[1]);
+    if (!geo && !pareceRegion(nombre)) continue;
+    const combo = `${region[0]}|${h.c}${resto}`;
+    const delCombo = porCombinacion.get(combo) ?? { geo, partes: new Map() };
+    if ((delCombo.partes.get(nombre)?.r ?? -1) <= rango) delCombo.partes.set(nombre, { v: h.v, r: rango });
+    porCombinacion.set(combo, delCombo);
   }
-  const elegir = (m: Map<string, { v: number }>) => { for (const c of CONCEPTOS) if (m.has(c)) return m.get(c)!.v; return 0; };
   const suma = (p: [string, number][]) => p.reduce((t, [, n]) => t + n, 0);
   const candidatas: [string, number][][] = [];
-  for (const [eje, miembros] of porCombinacion) {
-    const partes = [...miembros].map(([n, m]) => [n, elegir(m)] as [string, number]).filter(([, v]) => v > 0);
-    // Del eje de segmentos, sólo si todos son regiones (si no, son negocios)
-    if (!EJE_GEOGRAFICO.test(eje) && partes.some(([n]) => !REGIONES.test(n))) continue;
-    const limpias = sinSubtotales(partes, total);
+  for (const { geo, partes: miembros } of porCombinacion.values()) {
+    // El mismo miembro repetido con y sin "Segment" (Mercado Libre: "Other Countries Segment" y "Other Countries")
+    const partes = [...miembros].map(([n, m]) => [n, m.v] as [string, number]).filter(([, v]) => v > 0)
+      .filter(([n, v], i, todas) => !todas.some(([o, w], j) => j < i && o.replace(/\s*Segments?$/i, "") === n.replace(/\s*Segments?$/i, "") && Math.abs(w - v) <= v * 0.005));
+    if (!geo && partes.some(([n]) => !pareceRegion(n))) continue;
+    const limpias = suma(partes) > total * 1.02 ? particionExacta(partes, total) ?? sinSubtotales(partes, total) : sinSubtotales(partes, total);
     if (limpias && limpias.length >= 2 && suma(limpias) >= total * 0.5 && suma(limpias) <= total * 1.2 && limpias.length <= 25) candidatas.push(limpias);
   }
   if (!candidatas.length) return null;

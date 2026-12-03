@@ -63,8 +63,12 @@ export function limpiarReceta(entrada: Record<string, unknown>): { receta: Recet
 }
 
 // Aplica la receta a las ventas por región: la misma suma que los subsectores
+// (sin las que quedan en 0%: un país de 0.02% no es una región de la empresa)
 export function calcularRegiones(seg: Segmentos, receta: Receta) {
-  return calcularPesos(seg, receta, [...new Set(Object.values(receta).filter(Boolean))]);
+  const res = calcularPesos(seg, receta, [...new Set(Object.values(receta).filter(Boolean))]);
+  if (!res.ok) return res;
+  const pesos = aCien(Object.fromEntries(Object.entries(res.pesos).filter(([, n]) => n > 0)));
+  return { ...res, pesos, sinVentas: [] };
 }
 
 // Pesos a mano: { "Europa": 30, "Norteamérica › Estados Unidos": 70 } → regiones válidas que suman 100
