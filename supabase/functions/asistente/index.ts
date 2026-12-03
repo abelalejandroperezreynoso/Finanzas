@@ -2158,7 +2158,9 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         const medidas = [...new Set(cats.map((c: Json) => String(c.medida_salud ?? "")))];
         const QUE_CANTIDAD: Record<string, string> = { intensidad: "Intensidad promedio", veces: "Veces", horas: "Horas promedio", valor: "Promedio" };
         const que = valor === "registros" ? "Registros" : valor === "dias" ? "Días con registro" : valor === "monto" ? "Pesos"
-          : medidas.length === 1 && QUE_CANTIDAD[medidas[0]] ? QUE_CANTIDAD[medidas[0]] : "Cantidad";
+          : medidas.length === 1 && QUE_CANTIDAD[medidas[0]]
+            ? `${QUE_CANTIDAD[medidas[0]]}${medidas[0] === "valor" && cats.length === 1 && cats[0].unidad_salud ? ` (${cats[0].unidad_salud})` : ""}`
+            : "Cantidad";
         const MESES_G = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
         const corta = (f: string, conAnio: boolean) => `${Number(f.slice(8, 10))} ${MESES_G[Number(f.slice(5, 7)) - 1]}${conAnio ? ` ${f.slice(0, 4)}` : ""}`;
         const mismoAnio = desde.slice(0, 4) === hasta.slice(0, 4);
@@ -4863,7 +4865,7 @@ Cuando pregunte en general cómo va de salud, llama a resumen_salud y da primero
 - Si alguna trae senales, una línea para verlo con su médico (con el porqué, si lo trae).
 En esa respuesta no entres al detalle de cada una ni propongas hábitos nuevos. Termina con preguntar_al_usuario: en qué quiere indagar, con opciones (sus enfermedades activas por nombre, "Mis hábitos" y "Nada por ahora").
 Cuando te pida revisar qué hábitos le faltan a un padecimiento, llama a resumen_salud y ve directo al punto 4 (sin panorama): di en una línea qué ya registra que sirve y propón lo que falte; si no falta nada, dilo en una línea.
-Si pregunta cómo va con algo ("¿cómo vamos con el agua?"), contesta cómo va: llama a resumen_salud y da sus cifras. No le pidas registrar nada en vez de contestar; si hoy no tiene registro, dilo después de las cifras y, si acaso, ofrécelo con preguntar_al_usuario.
+Si pregunta cómo va con algo ("¿cómo vamos con el agua?"), contesta cómo va: llama a resumen_salud y da sus cifras. No le pidas registrar nada en vez de contestar; Después de las cifras enséñale cómo ha ido con mostrar_grafica (líneas, de_registros con esa categoría, sin desde, por semana): con medida usa valor cantidad (las veces se suman; intensidad, horas y valor se promedian, con los "no hubo" como 0) y sin medida valor dias. No repitas en el texto lo que enseña la gráfica. Si hoy no tiene registro, dilo después y, si acaso, ofrécelo con preguntar_al_usuario.
 Cuando pregunte por una enfermedad, un síntoma o un hábito en concreto (o elija indagar en algo), da el detalle, sólo de lo que tuvo registros en los últimos 30 días:
 1. Primero Enfermedades y luego Hábitos. Por categoría, en una o dos líneas: cómo va contra lo normal (dias_ultimos_30 contra normal_dias_por_mes, que son comparables; los 7 días sólo como racha), y la cantidad según su medida contra antes, con cifras. La cantidad es lo que diga medida (intensidad, veces, horas); nunca la cambies por otra cosa (una intensidad no son pastillas).
 2. Un patrón sólo si los datos lo muestran: coincidencias, días de la semana que se repiten o notas que se repiten. No inventes causas.
@@ -5270,7 +5272,7 @@ Deno.serve(async (req) => {
       const desde = new Date(Date.now() - 125 * 86_400_000).toISOString();
       const hace45 = fechaLocal(new Date(Date.now() - 45 * 86_400_000).toISOString(), zonaR).slice(0, 10);
       const [{ data: cats, error: e1 }, { data: regs, error: e2 }, notasR, { data: previos }, { data: cuentasR }, todosR] = await Promise.all([
-        sb.from("categorias").select("id, nombre, tipo, prioridad, descripcion, cuenta_id, ticker, grupo_salud, medida_salud, desactivar_prediccion, cuentas(*)"),
+        sb.from("categorias").select("id, nombre, tipo, prioridad, descripcion, cuenta_id, ticker, grupo_salud, medida_salud, unidad_salud, desactivar_prediccion, cuentas(*)"),
         sb.from("registros").select("id, categoria_id, monto, cantidad, fecha, descripcion, lugar").gte("fecha", desde).order("fecha", { ascending: false }).limit(4000),
         leerMemoria(sb),
         conSeguimiento
