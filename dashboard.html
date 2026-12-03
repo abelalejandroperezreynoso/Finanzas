@@ -5360,18 +5360,52 @@
                                         return salida;
                                     }
                                     const SIN_DESGLOSE_REGION = 'Sin desglose';
-                                    // Sus regiones de arriba, de la que más vende a la que menos
-                                    function regionesDeCategoria(cat) {
+                                    // El mapa por regiones va en tres niveles: Américas, EMEA, Asia-Pacífico y Resto del mundo arriba;
+                                    // dentro, Norteamérica, Latinoamérica, Europa y Medio Oriente y África; y dentro, los países.
+                                    // Lo que la empresa sólo da como "Américas" o "EMEA" queda en su "Sin desglose".
+                                    const MACRO_DE_REGION = {
+                                        'Norteamérica': 'Américas', 'Latinoamérica': 'Américas', 'Américas': 'Américas',
+                                        'Europa': 'EMEA', 'Medio Oriente y África': 'EMEA', 'EMEA': 'EMEA',
+                                        'Asia-Pacífico': 'Asia-Pacífico', 'Resto del mundo': 'Resto del mundo'
+                                    };
+                                    const MACROS_CON_SUBREGIONES = ['Américas', 'EMEA'];
+                                    const llavePais = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+                                    const PAISES_NORTEAMERICA = ['estadosunidos', 'eeuu', 'eua', 'usa', 'unitedstates', 'us', 'canada'];
+                                    const PAISES_MEDIO_ORIENTE_AFRICA = ['arabiasaudita', 'saudiarabia', 'emiratosarabesunidos', 'emiratos', 'unitedarabemirates', 'uae',
+                                        'israel', 'qatar', 'catar', 'kuwait', 'turquia', 'turkey', 'egipto', 'egypt', 'sudafrica', 'southafrica', 'nigeria',
+                                        'kenia', 'kenya', 'marruecos', 'morocco', 'africa', 'medioriente', 'middleeast'];
+                                    // Las partes de una empresa: { macro, sub, pais, peso }. sub es la subregión (Américas y EMEA)
+                                    // o el país (Asia-Pacífico, Resto del mundo); pais sólo va dentro de una subregión.
+                                    function partesRegionesDeCategoria(cat) {
                                         const pesos = pesosRegionesDeCategoria(cat);
+                                        const juntas = {};
+                                        Object.keys(pesos).forEach(k => {
+                                            const [region, crudo] = k.split(' › ');
+                                            let pais = crudo && crudo !== SIN_DESGLOSE_REGION ? crudo : null;
+                                            const macro = MACRO_DE_REGION[region] || region;
+                                            let sub;
+                                            if (MACROS_CON_SUBREGIONES.indexOf(macro) < 0) { sub = pais; pais = null; }
+                                            else if (region !== macro) sub = region;
+                                            else if (!pais) sub = SIN_DESGLOSE_REGION;
+                                            else if (macro === 'Américas') sub = PAISES_NORTEAMERICA.indexOf(llavePais(pais)) >= 0 ? 'Norteamérica' : 'Latinoamérica';
+                                            else sub = PAISES_MEDIO_ORIENTE_AFRICA.indexOf(llavePais(pais)) >= 0 ? 'Medio Oriente y África' : 'Europa';
+                                            const clave = [macro, sub || '', pais || ''].join('|');
+                                            if (!juntas[clave]) juntas[clave] = { macro, sub: sub || null, pais, peso: 0 };
+                                            juntas[clave].peso += pesos[k];
+                                        });
+                                        return Object.keys(juntas).map(k => juntas[k]);
+                                    }
+                                    // Sus regiones de arriba en el mapa, de la que más vende a la que menos
+                                    function macroRegionesDeCategoria(cat) {
                                         const suma = {};
-                                        Object.keys(pesos).forEach(k => { const r = k.split(' › ')[0]; suma[r] = (suma[r] || 0) + pesos[k]; });
+                                        partesRegionesDeCategoria(cat).forEach(p => { suma[p.macro] = (suma[p.macro] || 0) + p.peso; });
                                         return Object.keys(suma).sort((a, b) => suma[b] - suma[a]);
                                     }
-                                    // Los países que separa dentro de una región
-                                    function subregionesDeCategoria(cat, region) {
-                                        const pesos = pesosRegionesDeCategoria(cat);
-                                        return Object.keys(pesos).filter(k => k.indexOf(`${region} › `) === 0)
-                                            .sort((a, b) => pesos[b] - pesos[a]).map(k => k.slice(region.length + 3));
+                                    // Lo que separa dentro de una región de arriba: subregiones, o países si no tiene subregiones
+                                    function subMacroRegionDeCategoria(cat, macro) {
+                                        const suma = {};
+                                        partesRegionesDeCategoria(cat).forEach(p => { if (p.macro === macro && p.sub) suma[p.sub] = (suma[p.sub] || 0) + p.peso; });
+                                        return Object.keys(suma).sort((a, b) => suma[b] - suma[a]);
                                     }
 
                                     // Los subsectores que ya usaste en ese sector en otras categorías, para ofrecerlos
@@ -13824,8 +13858,10 @@
                             const sectoresPropiosTreemap = () => agrupacionTreemapInversiones !== 'empresa';
                             // Por regiones, los "sectores" son regiones y los "subsectores", países: todo lo demás se dibuja igual
                             const porRegionesTreemap = () => agrupacionTreemapInversiones === 'regiones';
-                            const gruposPropiosTreemap = (cat) => porRegionesTreemap() ? regionesDeCategoria(cat) : sectoresPropiosDeCategoria(cat);
-                            const subgruposPropiosTreemap = (cat, g) => porRegionesTreemap() ? subregionesDeCategoria(cat, g) : subsectoresPropiosDeCategoria(cat, g);
+                            // (Por regiones son tres niveles: el sector es la región de arriba, el subsector la subregión
+                            // —o el país, en Asia-Pacífico y Resto del mundo— y cada pieza lleva además su país en paisMapa)
+                            const gruposPropiosTreemap = (cat) => porRegionesTreemap() ? macroRegionesDeCategoria(cat) : sectoresPropiosDeCategoria(cat);
+                            const subgruposPropiosTreemap = (cat, g) => porRegionesTreemap() ? subMacroRegionDeCategoria(cat, g) : subsectoresPropiosDeCategoria(cat, g);
 
                             // Dónde está parado el portafolio: cuentas arriba, empresas de una cuenta en medio y
                             // compras de una empresa abajo; con la agrupación por sector puesta, los sectores se
@@ -13920,6 +13956,20 @@
                             // fraccion(sector, sub): qué parte de la empresa es; sub undefined = el sector entero,
                             // null = el sector sin subsectores.
                             function divisionesDeCategoriaTreemap(cat) {
+                                const partesReg = porRegionesTreemap() && cat && !esCategoriaCajaGbm(cat) ? partesRegionesDeCategoria(cat) : [];
+                                const sumaReg = partesReg.reduce((t, p) => t + p.peso, 0);
+                                if (partesReg.length && sumaReg > 0) {
+                                    // pais undefined = toda la subregión; null = lo que no separa por país
+                                    const elegir = (sec, sub, pais) => partesReg.filter(p => p.macro === sec
+                                        && (sub === undefined || p.sub === sub) && (pais === undefined || p.pais === pais));
+                                    return {
+                                        total: partesReg.length,
+                                        conPesos: true,
+                                        en: (sec) => elegir(sec).length,
+                                        fraccion: (sec, sub, pais) => elegir(sec, sub, pais).reduce((t, p) => t + p.peso, 0) / sumaReg,
+                                        paises: (sec, sub) => [...new Set(elegir(sec, sub).map(p => p.pais))]
+                                    };
+                                }
                                 const suyos = sectoresDeCategoriaTreemap(cat);
                                 const conSubs = sectoresPropiosTreemap();
                                 const divs = [];
@@ -13929,7 +13979,7 @@
                                     else divs.push({ sec, sub: null, clave: sec });
                                 });
                                 const pesos = !conSubs ? null
-                                    : porRegionesTreemap() ? pesosVigentesDeCategoria({ pesos_subsectores: { pesos: pesosRegionesDeCategoria(cat) } }, divs.map(d => d.clave))
+                                    : porRegionesTreemap() ? null
                                     : pesosVigentesDeCategoria(cat, divs.map(d => d.clave));
                                 const total = divs.length || 1;
                                 const delSector = (sec) => divs.filter(d => d.sec === sec);
@@ -13966,9 +14016,9 @@
 
                             // La pieza de una empresa que cae en un sector o subsector: con porcentajes, su parte y su
                             // porcentaje en el nombre; sin ellos, partes iguales con su fracción (½, ⅓). Nada si es 0.
-                            function piezaDeDivisionTreemap(d, div, sector, sub) {
+                            function piezaDeDivisionTreemap(d, div, sector, sub, pais) {
                                 if (!div.conPesos) return piezaRepartidaTreemap(d, div.total, sub === undefined ? div.en(sector) : 1);
-                                const peso = div.fraccion(sector, sub);
+                                const peso = div.fraccion(sector, sub, pais);
                                 if (!(peso > 0)) return null;
                                 if (peso >= 0.9995) return d;
                                 const pct = peso * 100;
@@ -14014,18 +14064,54 @@
                                     if (subs.length) alguno = true;
                                     const div = divisionesDeCategoriaTreemap(d.cat);
                                     (subs.length ? subs : [null]).forEach(sub => {
-                                        const pieza = piezaDeDivisionTreemap(d, div, sector, sub);
-                                        if (pieza) piezas.push(Object.assign({}, pieza, { subsectorMapa: sub || SUBSECTOR_SIN_PROPIO_TREEMAP }));
+                                        // Por regiones, dentro de la subregión una pieza por país
+                                        (div.paises ? div.paises(sector, sub) : [undefined]).forEach(pais => {
+                                            const pieza = piezaDeDivisionTreemap(d, div, sector, sub, pais);
+                                            if (pieza) piezas.push(Object.assign({}, pieza, { subsectorMapa: sub || SUBSECTOR_SIN_PROPIO_TREEMAP, paisMapa: pais || null }));
+                                        });
                                     });
                                 });
 
-                                return alguno ? piezas : null;
+                                if (!alguno) return null;
+                                // Si en la subregión alguien separa países, lo que no los separa va en "Sin país"
+                                const conPaises = new Set(piezas.filter(p => p.paisMapa).map(p => p.subsectorMapa));
+                                piezas.forEach(p => { if (!p.paisMapa && conPaises.has(p.subsectorMapa)) p.paisMapa = SUBSECTOR_SIN_PROPIO_TREEMAP; });
+                                return piezas;
+                            }
+
+                            // Quita la barra de un nivel que no dice nada: un grupo con una sola pieza, o con un solo
+                            // subgrupo que es "Sin desglose" o "Sin país"
+                            function podarNivelesRegionTreemap(piezas, campoGrupo, campoSub) {
+                                const porGrupo = {};
+                                piezas.forEach(p => { (porGrupo[p[campoGrupo]] = porGrupo[p[campoGrupo]] || []).push(p); });
+                                Object.keys(porGrupo).forEach(g => {
+                                    const del = porGrupo[g];
+                                    const subs = new Set(del.map(p => p[campoSub]));
+                                    const unico = subs.size === 1 ? [...subs][0] : undefined;
+                                    if (del.length === 1 || unico === SIN_DESGLOSE_REGION || unico === SUBSECTOR_SIN_PROPIO_TREEMAP) {
+                                        del.forEach(p => { p[campoSub] = null; });
+                                    }
+                                });
+                                return piezas;
                             }
 
                             // Vista "Por sector": las empresas de cada sector propio, ya repartidas, con su sector en
                             // sectorMapa para que el mapa les ponga la barra. Los sectores van en el orden de su recuadro.
                             function piezasPorSectorPropioTreemap(empresas, sectores) {
                                 const piezas = [];
+                                if (porRegionesTreemap()) {
+                                    // Por regiones, las tres barras: región, subregión (o país) y país
+                                    sectores.forEach(s => {
+                                        const del = (piezasDeSubsectorTreemap(empresas, s.id) || piezasDeSectorTreemap(empresas, s.id)
+                                            .map(p => Object.assign({}, p, { subsectorMapa: null, paisMapa: null })))
+                                            .map(p => Object.assign({}, p, { sectorMapa: s.id }));
+                                        podarNivelesRegionTreemap(del, 'sectorMapa', 'subsectorMapa');
+                                        del.forEach(p => { if (!p.subsectorMapa) p.paisMapa = null; });
+                                        podarNivelesRegionTreemap(del.filter(p => p.subsectorMapa), 'subsectorMapa', 'paisMapa');
+                                        piezas.push(...del);
+                                    });
+                                    return piezas;
+                                }
                                 sectores.forEach(s => piezasDeSectorTreemap(empresas, s.id)
                                     .forEach(p => piezas.push(Object.assign({}, p, { sectorMapa: s.id }))));
                                 return piezas;
@@ -16390,10 +16476,14 @@
                                         ? datosAccesiblesEmpresaTreemap(empresaAbierta)
                                         : datosMovimientosEmpresaTreemap(empresaAbierta);
                                 } else if (subsectorAbierto) {
-                                    datos = piezasSubsectores.filter(d => d.subsectorMapa === subsectorAbierto);
+                                    datos = piezasSubsectores.filter(d => d.subsectorMapa === subsectorAbierto).map(d => Object.assign({}, d));
+                                    if (porRegionesTreemap()) podarNivelesRegionTreemap(datos, 'subsectorMapa', 'paisMapa');
                                 } else if (sectorAbierto) {
                                     datos = (piezasSubDelSector && sectoresEnCajas) ? agruparPorSubsectorTreemap(piezasSubDelSector)
                                         : piezasSubDelSector || piezasDeSectorTreemap(empresasDelNivel, sectorAbierto);
+                                    if (porRegionesTreemap() && piezasSubDelSector && !sectoresEnCajas) {
+                                        datos = podarNivelesRegionTreemap(datos.map(d => Object.assign({}, d)), 'subsectorMapa', 'paisMapa');
+                                    }
                                 } else if (cuentaAbierta) {
                                     datos = empresasEnSectores ? piezasPorSectorPropioTreemap(empresasDelNivel, sectoresPortafolio)
                                         : porSector ? sectoresPortafolio : empresasDelNivel;
@@ -16545,7 +16635,7 @@
                                 // Dos cuentas pueden tener una categoría con el mismo nombre y el treemap agrupa por
                                 // etiqueta: sin desambiguar, las fundiría en un tile que no es de nadie.
                                 // (La misma empresa en dos subsectores no se repite: cada pieza va en su grupo.)
-                                const claveRepeticion = (d) => `${d.sectorMapa || ''}|${d.subsectorMapa || ''}|${d.nombre}`;
+                                const claveRepeticion = (d) => `${d.sectorMapa || ''}|${d.subsectorMapa || ''}|${d.paisMapa || ''}|${d.nombre}`;
                                 const repeticiones = {};
                                 datos.forEach(d => { repeticiones[claveRepeticion(d)] = (repeticiones[claveRepeticion(d)] || 0) + 1; });
                                 datos.forEach(d => {
@@ -16568,7 +16658,12 @@
                                 // Vista "Por sector": cada sector propio con su barra y sus empresas dentro
                                 const conSectoresPropios = empresasEnSectores && !empresaAbierta && !sectorAbierto
                                     && (!!cuentaAbierta || !hayCapaCuentas);
-                                const gruposMapa = conSubsectores ? ['subsectorMapa', 'nombre']
+                                // Por regiones, el país es un nivel más: dentro de la subregión abierta, o debajo de ella
+                                const conPaises = porRegionesTreemap() && esPortafolio && !empresaAbierta && datos.some(d => d.paisMapa);
+                                const conPaisesSolos = conPaises && !!subsectorAbierto;
+                                const gruposMapa = conPaisesSolos ? ['paisMapa', 'nombre']
+                                    : conSubsectores ? (conPaises ? ['subsectorMapa', 'paisMapa', 'nombre'] : ['subsectorMapa', 'nombre'])
+                                    : conSectoresPropios && porRegionesTreemap() ? ['sectorMapa', 'subsectorMapa', 'paisMapa', 'nombre']
                                     : (conSectoresPropios || conCuentasFin) ? ['sectorMapa', 'nombre']
                                     : !conSectores ? ['nombre']
                                     : industriaGicsAbierta ? ['nombre']
@@ -16594,7 +16689,7 @@
                                     });
                                 }
                                 // La misma empresa en dos subsectores es una sola
-                                const totalCategorias = (conSubsectores || conSectoresPropios) ? new Set(datos.map(d => String(d.id))).size : datos.length;
+                                const totalCategorias = (conSubsectores || conSectoresPropios || conPaisesSolos) ? new Set(datos.map(d => String(d.id))).size : datos.length;
                                 // El tamaño de cada recuadro: lo que vale, o en "Sostenido" el ritmo por los meses. Lo
                                 // que no tiene ritmo, o va plano, queda diminuto en vez de desaparecer (se ve con zoom).
                                 const medidaTamano = vistaSostenida ? sostenidoDe : vistaPlusvalia ? plusvaliaDe : null;
@@ -16604,7 +16699,7 @@
                                 // Las barras son recuadros más del mapa (sector, industria); las empresas van dentro, en
                                 // el último nivel.
                                 const nivelHojaMapa = gruposMapa.length - 1;
-                                const esBarraSector = (raw) => (conSectores || conSubsectores || conSectoresPropios || conCuentasFin) && !!raw && raw.l < nivelHojaMapa;
+                                const esBarraSector = (raw) => (conSectores || conSubsectores || conSectoresPropios || conCuentasFin || conPaisesSolos) && !!raw && raw.l < nivelHojaMapa;
 
                                 if (miTreemapCategorias) {
                                     miTreemapCategorias.destroy();
@@ -17070,7 +17165,7 @@
                                 const fondoRecuadro = (context) => {
                                     if (context.type !== 'data') return 'transparent';
                                     if (esBarraSector(context.raw)) {
-                                        return gruposMapa[context.raw.l] === 'industriaMapa' ? COLOR_BARRA_INDUSTRIA_INVERSION : COLOR_BARRA_SECTOR_INVERSION;
+                                        return (context.raw.l > 0 || gruposMapa[context.raw.l] === 'industriaMapa') ? COLOR_BARRA_INDUSTRIA_INVERSION : COLOR_BARRA_SECTOR_INVERSION;
                                     }
                                     const d = buscarDato(context.raw);
                                     if (!d) return '#444444';
@@ -17651,7 +17746,8 @@
                                     const unidadNivel = empresaAbierta ? ['compra', 'compras']
                                         : (esPortafolio && !cuentaAbierta && hayCapaCuentas) ? ['cuenta', 'cuentas']
                                         : (sectoresEnCajas && !sectorAbierto) ? (porRegionesTreemap() ? ['región', 'regiones'] : ['sector', 'sectores'])
-                                        : (sectoresEnCajas && piezasSubDelSector) ? (porRegionesTreemap() ? ['país', 'países'] : ['subsector', 'subsectores'])
+                                        : (sectoresEnCajas && piezasSubDelSector) ? (!porRegionesTreemap() ? ['subsector', 'subsectores']
+                                            : MACROS_CON_SUBREGIONES.indexOf(sectorAbierto) >= 0 ? ['región', 'regiones'] : ['país', 'países'])
                                         : cuadrosCuentasFin ? ['cuenta', 'cuentas']
                                         : catFinAbierta ? ['movimiento', 'movimientos']
                                         : (modoActivo ? modoActivo.unidad : null);
