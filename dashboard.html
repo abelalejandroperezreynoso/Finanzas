@@ -22577,6 +22577,39 @@
                                 item.respuestas[3] = item.respuestas[3] || { opcion: null, texto: '' };
                             }
 
+                            // ---- Alimentación: mañana, tarde y noche ----
+                            // Una tarjeta por comida; la app arma la descripción ("Mañana: … Tarde: … Noche: …").
+                            // Las opciones de cada una son lo que más ha comido a esa hora, de sus registros
+                            const COMIDAS_REGISTRO = [['Mañana', 'Ej. Chilaquiles y café'], ['Tarde', 'Ej. Pollo con arroz'], ['Noche', 'Ej. Quesadillas']];
+                            const NADA_COMIDA = /^(nada|no com[ií]\b.*|\(sin respuesta\))$/i;
+                            const esCategoriaComidas = c => !!c && c.tipo === 'salud' && /aliment|comida|qu[eé] com/i.test(c.nombre || '')
+                                && !['intensidad', 'horas', 'valor'].includes(c.medida_salud);
+                            function prepararRegistroComidas(item, c) {
+                                item.comidas = true;
+                                const suyos = (datosSalud || []).filter(r => String(r.categoria_id) === String(c.id)).slice(0, 60);
+                                // La cantidad de siempre (casi siempre 1)
+                                const veces = new Map();
+                                suyos.forEach(r => { const v = cantidadDeRegistro(r); if (v > 0) veces.set(v, (veces.get(v) || 0) + 1); });
+                                item.cantidadComidas = [...veces.entries()].sort((x, y) => y[1] - x[1]).map(([v]) => v)[0] || 1;
+                                COMIDAS_REGISTRO.forEach(([nombre, ejemplo], i) => {
+                                    const k = 2 + i;
+                                    const cuenta = new Map();
+                                    suyos.forEach(r => {
+                                        const m = String(r.descripcion || '').match(new RegExp(`${nombre}\\s*:\\s*([^.\\n]+)`, 'i'));
+                                        const t = m ? m[1].trim() : '';
+                                        if (!t || t.length > 60) return;
+                                        const clave = normRegistro(t);
+                                        const v = cuenta.get(clave) || { t, n: 0 };
+                                        v.n++;
+                                        cuenta.set(clave, v);
+                                    });
+                                    // Las más repetidas; a igualdad, las más recientes (Map guarda el orden de llegada)
+                                    const suyas = [...cuenta.values()].sort((x, y) => y.n - x.n).slice(0, 3).map(v => v.t[0].toUpperCase() + v.t.slice(1));
+                                    item.preguntas[k] = { pregunta: `¿Qué comiste en la ${nombre.toLowerCase()}?`, opciones: [...suyas, 'Nada'], ejemplo: ejemplo };
+                                    item.respuestas[k] = item.respuestas[k] && k > 2 ? item.respuestas[k] : { opcion: null, texto: '' };
+                                });
+                            }
+
                             // Elegida la categoría, la última pregunta se adapta a ella: la redacta la IA con el
                             // nombre, el tipo y la descripción de la categoría (p. ej. "¿Qué regalaste y cuánto?"),
                             // y ofrece lo que sueles registrar ahí: sólo montos si nada más importa cuánto, o
@@ -22603,6 +22636,17 @@
                                     item.preguntas.splice(3);
                                     item.respuestas.splice(3);
                                     item.respuestas[2] = { opcion: null, texto: '' };
+                                }
+                                if (esCategoriaComidas(c)) {
+                                    prepararRegistroComidas(item, c);
+                                    if (preguntasPendientesAsistente() === item && (item.actual || 0) >= 2) pintarPreguntasAsistente();
+                                    return;
+                                }
+                                // Dejó de ser alimentación: vuelve a ser una sola pregunta final
+                                if (item.comidas) {
+                                    item.comidas = false;
+                                    item.preguntas.splice(3);
+                                    item.respuestas.splice(3);
                                 }
                                 // En un padecimiento, al final, si tomó algo
                                 if (esEnfermedadSalud(c)) prepararPreguntaMedicamento(item, c);
@@ -22738,7 +22782,14 @@
                                 const dia = r1 && !(r1.texto && r1.texto.trim()) && cuando in dias ? diaLocal(Date.now() - dias[cuando] * 864e5) : null;
                                 // Sueño: las dos horas dan la cantidad (horas) y la descripción (el horario)
                                 const sueno = item.sueno ? duracionSueno(resp(2), resp(3)) : null;
-                                const detalle = item.sueno
+                                // Alimentación: la descripción ya armada, sin las comidas que no hubo
+                                const comidas = item.comidas
+                                    ? COMIDAS_REGISTRO.map(([n], i) => [n, resp(2 + i).replace(/[.\s]+$/, '')]).filter(([, v]) => v && !NADA_COMIDA.test(v))
+                                    : null;
+                                const descComidas = comidas ? (comidas.map(([n, v]) => `${n}: ${v[0].toLowerCase()}${v.slice(1)}`).join('. ') || 'No comió') : '';
+                                const detalle = item.comidas
+                                    ? `- Descripción: "${descComidas}" (ya armada por la app: úsala tal cual, sin cambiarle nada); cantidad: ${fCantidadSalud(item.cantidadComidas || 1)}.`
+                                    : item.sueno
                                     ? (sueno
                                         ? `- Se acostó y despertó: ${sueno.texto}; cantidad: ${fCantidadSalud(sueno.horas)} (horas dormidas, ya calculadas por la app). Descripción: "${sueno.texto}"`
                                         : `- Se acostó: ${resp(2)}\n- Despertó: ${resp(3)}\n(No pude calcular las horas: confírmalas con una tarjeta. En la descripción va el horario en 12 horas, como "11:30 p.m. a 7:00 a.m.".)`)
@@ -22752,7 +22803,7 @@
                                     + `- ${item.sueno ? 'Día en que despertó (la fecha del registro)' : 'Cuándo'}: ${cuando}${dia ? ` (${dia})` : ''}${item.sueno ? '' : ' (lo elegí yo: úsalo tal cual, no me lo preguntes)'}\n`
                                     + detalle + `\n${notaHoraAsistente()}`;
                                 item.estado = 'respondida';
-                                const resumen = item.medicamento ? `${resp(2)}\nTomó: ${resp(3)}` : item.sueno ? (sueno ? `${sueno.texto} (${Math.floor(sueno.horas)} h${Math.round((sueno.horas % 1) * 60) ? ` ${Math.round((sueno.horas % 1) * 60)} min` : ''})` : `${resp(2)} a ${resp(3)}`) : resp(2);
+                                const resumen = item.comidas ? (comidas.map(([n, v]) => `${n}: ${v}`).join('\n') || 'No comió') : item.medicamento ? `${resp(2)}\nTomó: ${resp(3)}` : item.sueno ? (sueno ? `${sueno.texto} (${Math.floor(sueno.horas)} h${Math.round((sueno.horas % 1) * 60) ? ` ${Math.round((sueno.horas % 1) * 60)} min` : ''})` : `${resp(2)} a ${resp(3)}`) : resp(2);
                                 const burbuja = { rol: 'usuario', texto: `Registrar: ${resp(0)} · ${cuando}\n${resumen}` };
                                 chatUi.push(burbuja);
                                 const mensaje = { role: 'user', content: contenidoConPendientes([{ type: 'text', text: textoApi }]) };
