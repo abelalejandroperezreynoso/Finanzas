@@ -19,7 +19,7 @@ import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
 import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
-import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
+import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, leerCorrecciones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
 import { GICS, SUBINDUSTRIAS_GICS, sectorDeSubindustria } from "./gics.ts";
 import { type EmpresaDia, type Cotizacion, movimientoDelDia } from "./hoy.ts";
@@ -724,6 +724,18 @@ const HERRAMIENTAS: Json[] = [
         empresas: { type: "array", items: { type: "string" }, description: "Sólo estas empresas, por ticker o nombre como las dijo; todas si se omite" },
       },
       required: ["con_prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "regiones_desde_correcciones",
+    description:
+      `Lee el bloque de correcciones de regiones que devolvió otra IA (empieza con "${CORRECCIONES_REGIONES}") y deja de una vez la tarjeta de cada empresa que cambia, ` +
+      "encontrándola por su ticker. Úsala siempre que el usuario pegue ese bloque: una sola llamada con el bloque completo, tal cual. NO lo aplica: el usuario lo confirmará.",
+    input_schema: {
+      type: "object",
+      properties: { texto: { type: "string", description: "El bloque completo que pegó el usuario, sin cambiar nada" } },
+      required: ["texto"],
       additionalProperties: false,
     },
   },
@@ -3290,6 +3302,48 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
           (datos.cobertura ? ` OJO: estas regiones suman sólo ${datos.cobertura}% de sus ventas del año: los porcentajes reparten sólo lo reportado por región. Díselo en una línea.` : ""),
       };
     }
+    case "regiones_desde_correcciones": {
+      if (!zona.conRegiones) return { texto: "Esta versión de la app no guarda regiones: dile que cierre y abra la app para actualizarla.", error: true };
+      const lista = leerCorrecciones(String(entrada.texto ?? ""));
+      if (!lista.length) return { texto: "No encontré empresas en ese bloque: cada una empieza con \"Empresa (TICKER) · año fiscal 2025\" y abajo una línea por región con su porcentaje.", error: true };
+      const hoyR = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+      const tk = (x: unknown) => String(x ?? "").trim().toUpperCase().replace(/[.\-/]/g, "");
+      const iguales: string[] = [], viejas: string[] = [], malas: string[] = [], noEstan: string[] = [];
+      let tarjetas = 0;
+      const vistas = new Set<string>();
+      for (const x of lista) {
+        if (vistas.has(x.ticker)) continue;
+        vistas.add(x.ticker);
+        const c = catalogo.categorias.find((k: Json) => k.tipo === "inversion" && tk(k.ticker) === tk(x.ticker));
+        if (!c) { noEstan.push(`${x.nombre} (${x.ticker})`); continue; }
+        const nombre = catalogo.etiqueta[String(c.id)] ?? c.nombre;
+        if (x.error || !x.pesos) { malas.push(`${nombre}: ${x.error}`); continue; }
+        const previo = c.pesos_regiones && typeof c.pesos_regiones === "object" ? c.pesos_regiones : null;
+        // Un reporte más viejo que el que ya tiene no la cambia
+        if (previo?.anio && x.anio && x.anio < Number(previo.anio)) { viejas.push(`${nombre} (trae ${x.anio}, ya tiene ${previo.anio})`); continue; }
+        // Si ya coincide (±1 punto por región), se queda como está: si tiene receta, sigue actualizándose sola
+        const antes: Record<string, number> = previo?.pesos && !previo.error ? previo.pesos : {};
+        const llaves = new Set([...Object.keys(antes), ...Object.keys(x.pesos)]);
+        if (Object.keys(antes).length && [...llaves].every((k) => Math.abs((Number(antes[k]) || 0) - (x.pesos![k] ?? 0)) <= 1)) { iguales.push(nombre); continue; }
+        const datos = { origen: "manual", fuente: "revision", pesos: x.pesos, ...(x.anio ? { anio: x.anio } : {}), actualizado: hoyR };
+        propuestas.push({
+          tipo: "pesos_regiones", categoria_id: c.id, nombre, ticker: c.ticker ?? null, datos, antes: previo?.pesos ?? null,
+          resumen: `${nombre}${c.ticker ? ` [${c.ticker}]` : ""}: ${Object.entries(x.pesos).sort((a, b) => b[1] - a[1]).map(([d, n]) => `${d.split(" › ").pop()} ${n}%`).join(", ")}`.slice(0, 200),
+        });
+        tarjetas++;
+      }
+      const sinTocar = catalogo.categorias.filter((k: Json) => k.tipo === "inversion" && k.ticker && !k.pesos_regiones?.pesos && !vistas.has(String(k.ticker).trim().toUpperCase()))
+        .map((k: Json) => catalogo.etiqueta[String(k.id)] ?? k.nombre);
+      return {
+        texto: `Listo: ${tarjetas} ${tarjetas === 1 ? "tarjeta" : "tarjetas"} (a mano, con las cifras de la corrección). Dile en una o dos líneas cuántas dejaste y que puede tocar "Confirmar todas" abajo de la última; no repitas las cifras.` +
+          (iguales.length ? ` Ya coincidían, sin tarjeta: ${iguales.join(", ")}.` : "") +
+          (viejas.length ? ` No cambian porque la corrección usa un reporte más viejo: ${viejas.join("; ")}.` : "") +
+          (malas.length ? ` No pude leer: ${malas.join("; ")} (si el bloque se cortó, que le pida a la otra IA las que faltan).` : "") +
+          (noEstan.length ? ` No están en sus inversiones: ${noEstan.join(", ")}.` : "") +
+          (sinTocar.length ? ` Siguen sin regiones (no venían en el bloque): ${sinTocar.join(", ")}.` : "") +
+          " Dile todo eso en líneas cortas.",
+      };
+    }
     case "listado_regiones": {
       const todas = catalogo.categorias.filter((c: Json) => c.tipo === "inversion" && (c.ticker || c.pesos_regiones?.pesos))
         .sort((a: Json, b: Json) => String(a.nombre).localeCompare(String(b.nombre), "es"));
@@ -5022,7 +5076,7 @@ Si no tiene cuentas, dale la bienvenida en una frase y guíalo con tarjetas, emp
 - Si pregunta qué tan cara o barata está una empresa, o su valor justo, usa valor_justo (varias fuentes y su promedio ya calculado). Son estimaciones: si las fuentes están muy separadas, dilo. Trae aparte el promedio de los analistas (a dónde creen que llegará en ~12 meses) y el de los modelos (DCF y Graham, con los números de hoy): si discrepan, explícalo con esa diferencia. Graham suele salir muy bajo en empresas con pocos activos.
 - Columna reportes de sus empresas: su próximo reporte (T1 a T4 = trimestre de su año fiscal) y el anual, el que trae sus ventas por segmento (~ = fecha aproximada). Si pregunta cuándo reporta una o cuáles reportan pronto, usa agenda_reportes (ya trae el orden y los días contados).
 - Regiones geográficas (columna regiones): de qué parte del mundo salen las ventas de cada empresa, con su porcentaje; agrupan el mapa de Inversiones por región para ver su diversificación geográfica. Si las pide, o pide revisar las de una o varias empresas, usa proponer_pesos_regiones igual que los porcentajes de subsectores: una empresa por llamada, primero todas sin receta en una sola respuesta y luego todas con receta, en tandas de unas 12 sin parar a preguntar; "todas" son sus empresas con ticker (menos ETFs), empezando por las que no tienen regiones. Regiones sólo de la lista fija (${REGIONES.join(", ")}), con país sólo si el reporte lo separa, escrito igual que en sus otras empresas. Sin ventas por región (ETFs, algunas extranjeras) propónlas a mano sólo si son obvias o él las da. Si dice NO SE PUDIERON ACTUALIZAR, explícale por qué en una línea y rehaz la receta. Para hablar de su diversificación geográfica, suma lo que tiene en cada región con estos porcentajes (no adivines de dónde vende una empresa).
-- Si pide la lista o el listado de sus empresas con regiones (suele ser para pasárselo a otra IA), pregunta igual si le agregas el prompt y llama a listado_regiones; pégalo tal cual en un bloque de código. Si pega las correcciones de otra IA a ese listado (empiezan con "${CORRECCIONES_REGIONES}"), deja en ese mismo turno las tarjetas de cada empresa del bloque (también las que no tenían regiones) con proponer_pesos_regiones, como con varias empresas (primero todas sin receta y luego con receta, en tandas sin parar): con receta si sus ventas por región separan lo que pide la corrección (los porcentajes salen del reporte, no de las cifras de la revisión); si no (o si no hay ventas por región, o es un ETF), a mano con las cifras de la corrección, y dilo en una línea.
+- Si pide la lista o el listado de sus empresas con regiones (suele ser para pasárselo a otra IA), pregunta igual si le agregas el prompt y llama a listado_regiones; pégalo tal cual en un bloque de código. Si pega las correcciones de otra IA a ese listado (empiezan con "${CORRECCIONES_REGIONES}"), llama una sola vez a regiones_desde_correcciones con el bloque completo, tal cual: ella encuentra cada empresa y deja todas las tarjetas. No uses proponer_pesos_regiones para eso.
 - Clasificación de sus empresas (columna clasificacion): es la GICS oficial (sector / subindustria) con la que el mapa de Inversiones las agrupa; viene del índice S&P, de la IA o de un cambio a mano. Si pide cambiarla o ves una claramente mal puesta (sobre todo de origen IA), propónla con proponer_clasificacion_empresa. No es lo mismo que sus sectores propios (columna sectores).
 - Si pregunta por los números de una empresa (ventas, utilidades, deuda, de qué vende o dónde, si es sana por dentro), llama a finanzas_empresa y contesta con sus cifras tal cual, diciendo de qué año fiscal son; nunca las des de memoria. Para ver si conviene comprarla, junta esto con mercado_acciones (precio y P/E).
 - Metas de ahorro o inversión ("¿cuánto aporto al mes para…?"): parte de lo que ya tiene (para invertir, valor_total_pesos de resumen_inversiones) y divide sólo lo que falta. Después compara el monto mensual con promedio_queda_meses_completos de flujo_mensual (si meses_completos_promediados es 0, no hay ningún mes completo registrado: dilo así, sin inventar cuántos meses lleva; si es 1 o 2, di cuántos). Di si le alcanza; si no, cuánto le falta al mes y un plazo realista con lo que sí le queda.

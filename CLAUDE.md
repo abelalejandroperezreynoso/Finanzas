@@ -72,7 +72,9 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   "Sin desglose"). Las propone `proponer_pesos_regiones` con receta (región del reporte → región; cálculo puro en
   `regiones.ts`) con las ventas por región de FMP (revenue-geographic-segmentation) o del XBRL de la SEC (`regionesDeXbrl`
   en `sec.ts`), o a mano; el modo `pesos` las recalcula con cada reporte. `listado_regiones` arma el listado para otra IA
-  (`PROMPT_REGIONES`, correcciones con `CORRECCIONES_REGIONES`). En el mapa, la agrupación del título cicla Empresas →
+  (`PROMPT_REGIONES`, correcciones con `CORRECCIONES_REGIONES`). El bloque de correcciones lo lee `regiones_desde_correcciones`
+  (cálculo puro `leerCorrecciones`): encuentra cada empresa por ticker y deja todas las tarjetas a mano (fuente `revision`);
+  las que ya coinciden (±1 punto) o traen un reporte más viejo no cambian. En el mapa, la agrupación del título cicla Empresas →
   Sectores → Regiones (globo): regiones arriba y países dentro; la ficha de la categoría las enseña.
   Cuándo reporta cada empresa: el modo `pesos` (una vez al día; la app lo llama si hay empresas, con o sin receta) guarda en
   `perfiles_empresas.proximos_reportes` la agenda de Finnhub (trimestre y año fiscal; el anual es el T4, o aproximado si

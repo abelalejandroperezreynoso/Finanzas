@@ -8278,6 +8278,7 @@
                             nota.textContent = !claves.length ? 'Sin regiones. Pídeselas al asistente.'
                                 : pr.error ? `Regiones de ${pr.anio || 'antes'}: no se pudieron actualizar (${pr.error})`
                                 : pr.origen === 'segmentos' ? `Según ventas ${pr.anio || ''}. Se actualizan solas.`
+                                : pr.fuente === 'revision' ? `Revisadas con otra IA${pr.anio ? ` (año fiscal ${pr.anio})` : ''}.`
                                 : 'Puestas a mano.';
                         }
 
@@ -20275,6 +20276,8 @@
                                     if (d.origen === 'segmentos') {
                                         filas.push(`Según: ventas por región ${escaparHtml(String(d.anio || (d.cierre || '').slice(0, 4)))} (${d.fuente === 'sec' ? 'reporte a la SEC' : 'FMP'}); se actualiza con cada reporte anual`);
                                         Object.entries(d.receta || {}).forEach(([seg, reg]) => filas.push(`<span style="opacity:0.75">${escaparHtml(seg)} → ${escaparHtml(reg || 'no cuenta')}</span>`));
+                                    } else if (d.fuente === 'revision') {
+                                        filas.push(`Según: <b>revisión con otra IA</b>${d.anio ? ` (año fiscal ${escaparHtml(String(d.anio))})` : ''}; no se actualiza solo`);
                                     } else {
                                         filas.push('Según: <b>a mano</b> (no se actualiza solo)');
                                     }

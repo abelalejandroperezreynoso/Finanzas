@@ -155,3 +155,44 @@ export function listadoRegiones(empresas: Json[], conPrompt = false, reportes: R
 export function revisarListadoRegiones(empresas: Json[]): string[] {
   return empresas.map((c) => [limpio(c?.nombre), estado(c).revisar]).filter(([, r]) => r).map(([n, r]) => `${n}: ${r}`);
 }
+
+// El bloque de correcciones que devuelve la otra IA, ya leído: cada empresa con su ticker, el año fiscal que usó
+// (null si es "a mano" o no lo dice) y sus regiones. "EMEA - Italia" → "EMEA › Italia". Lo que no se entiende va en errores.
+export type Correccion = { nombre: string; ticker: string; anio: number | null; aMano: boolean; pesos: Pesos | null; error: string | null };
+export function leerCorrecciones(texto: string): Correccion[] {
+  const lista: Correccion[] = [];
+  let actual: (Correccion & { crudos: Record<string, number>; malas: string[] }) | null = null;
+  const cerrar = () => {
+    if (!actual) return;
+    const { crudos, malas, ...c } = actual;
+    if (malas.length) c.error = `no entendí ${malas.map((m) => `"${m}"`).join(", ")}`;
+    else if (!Object.keys(crudos).length) c.error = "la corrección no trae regiones";
+    else {
+      const m = pesosAMano(crudos);
+      if ("error" in m) c.error = m.error; else c.pesos = m.pesos;
+    }
+    lista.push(c);
+    actual = null;
+  };
+  for (const crudo of String(texto ?? "").split(/\r?\n/)) {
+    const linea = crudo.replace(/^[\s>*•]+/, "").trim();
+    if (!linea || linea.startsWith("```") || linea.toLowerCase().startsWith(CORRECCIONES_REGIONES.toLowerCase())) continue;
+    const titulo = linea.match(/^(.+?)\s*\(([A-Za-z0-9.\-]{1,12})\)\s*(?:·\s*(.*))?$/);
+    if (titulo && !/\d\s*%\s*$/.test(linea)) {
+      cerrar();
+      const resto = String(titulo[3] ?? "");
+      const anio = resto.match(/a[ñn]o fiscal\s+(\d{4})/i);
+      actual = { nombre: titulo[1].trim(), ticker: titulo[2].toUpperCase(), anio: anio ? Number(anio[1]) : null, aMano: /a mano/i.test(resto),
+        pesos: null, error: null, crudos: {}, malas: [] };
+      continue;
+    }
+    const fila = linea.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*%$/);
+    if (!actual || !fila) continue;
+    const nombre = fila[1].replace(/\s+-\s+/g, " › ");
+    const region = regionDe(nombre);
+    if (!region) { actual.malas.push(fila[1]); continue; }
+    actual.crudos[region] = (actual.crudos[region] ?? 0) + Number(fila[2].replace(",", "."));
+  }
+  cerrar();
+  return lista;
+}
