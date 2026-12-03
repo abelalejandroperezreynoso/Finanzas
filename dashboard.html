@@ -5362,13 +5362,16 @@
                                     const SIN_DESGLOSE_REGION = 'Sin desglose';
                                     // El mapa por regiones va en tres niveles: Américas, EMEA, Asia-Pacífico y Resto del mundo arriba;
                                     // dentro, Norteamérica, Latinoamérica, Europa y Medio Oriente y África; y dentro, los países.
-                                    // Lo que la empresa sólo da como "Américas" o "EMEA" queda en su "Sin desglose".
+                                    // Lo que la empresa no separa más va en "Toda <región>" ("Toda EMEA", "Toda Latinoamérica").
                                     const MACRO_DE_REGION = {
                                         'Norteamérica': 'Américas', 'Latinoamérica': 'Américas', 'Américas': 'Américas',
                                         'Europa': 'EMEA', 'Medio Oriente y África': 'EMEA', 'EMEA': 'EMEA',
                                         'Asia-Pacífico': 'Asia-Pacífico', 'Resto del mundo': 'Resto del mundo'
                                     };
                                     const MACROS_CON_SUBREGIONES = ['Américas', 'EMEA'];
+                                    // Lo que la empresa no separa más dentro de una región se llama con la región: "Toda Latinoamérica"
+                                    const todaRegion = (r) => r === 'Américas' ? 'Todas las Américas' : r === 'Resto del mundo' ? 'Todo el resto del mundo' : `Toda ${r}`;
+                                    const NOMBRES_TODA_REGION = new Set(Object.keys(MACRO_DE_REGION).map(todaRegion));
                                     const llavePais = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
                                     const PAISES_NORTEAMERICA = ['estadosunidos', 'eeuu', 'eua', 'usa', 'unitedstates', 'us', 'canada'];
                                     const PAISES_MEDIO_ORIENTE_AFRICA = ['arabiasaudita', 'saudiarabia', 'emiratosarabesunidos', 'emiratos', 'unitedarabemirates', 'uae',
@@ -5384,9 +5387,9 @@
                                             let pais = crudo && crudo !== SIN_DESGLOSE_REGION ? crudo : null;
                                             const macro = MACRO_DE_REGION[region] || region;
                                             let sub;
-                                            if (MACROS_CON_SUBREGIONES.indexOf(macro) < 0) { sub = pais; pais = null; }
+                                            if (MACROS_CON_SUBREGIONES.indexOf(macro) < 0) { sub = pais || todaRegion(macro); pais = null; }
                                             else if (region !== macro) sub = region;
-                                            else if (!pais) sub = SIN_DESGLOSE_REGION;
+                                            else if (!pais) sub = todaRegion(macro);
                                             else if (macro === 'Américas') sub = PAISES_NORTEAMERICA.indexOf(llavePais(pais)) >= 0 ? 'Norteamérica' : 'Latinoamérica';
                                             else sub = PAISES_MEDIO_ORIENTE_AFRICA.indexOf(llavePais(pais)) >= 0 ? 'Medio Oriente y África' : 'Europa';
                                             const clave = [macro, sub || '', pais || ''].join('|');
@@ -14072,15 +14075,16 @@
                                     });
                                 });
 
-                                if (!alguno) return null;
-                                // Si en la subregión alguien separa países, lo que no los separa va en "Sin país"
+                                // (Por regiones, si nadie separa nada más que la región entera, tampoco hay grupos)
+                                if (!alguno || (porRegionesTreemap() && piezas.every(p => NOMBRES_TODA_REGION.has(p.subsectorMapa)))) return null;
+                                // Si en la subregión alguien separa países, lo que no los separa va en "Toda <subregión>"
                                 const conPaises = new Set(piezas.filter(p => p.paisMapa).map(p => p.subsectorMapa));
-                                piezas.forEach(p => { if (!p.paisMapa && conPaises.has(p.subsectorMapa)) p.paisMapa = SUBSECTOR_SIN_PROPIO_TREEMAP; });
+                                piezas.forEach(p => { if (!p.paisMapa && conPaises.has(p.subsectorMapa)) p.paisMapa = todaRegion(p.subsectorMapa); });
                                 return piezas;
                             }
 
                             // Quita la barra de un nivel que no dice nada: un grupo con una sola pieza, o con un solo
-                            // subgrupo que es "Sin desglose" o "Sin país"
+                            // subgrupo que es la región entera ("Toda Europa") o "Sin subsector"
                             function podarNivelesRegionTreemap(piezas, campoGrupo, campoSub) {
                                 const porGrupo = {};
                                 piezas.forEach(p => { (porGrupo[p[campoGrupo]] = porGrupo[p[campoGrupo]] || []).push(p); });
@@ -14088,7 +14092,7 @@
                                     const del = porGrupo[g];
                                     const subs = new Set(del.map(p => p[campoSub]));
                                     const unico = subs.size === 1 ? [...subs][0] : undefined;
-                                    if (del.length === 1 || unico === SIN_DESGLOSE_REGION || unico === SUBSECTOR_SIN_PROPIO_TREEMAP) {
+                                    if (del.length === 1 || unico === SUBSECTOR_SIN_PROPIO_TREEMAP || NOMBRES_TODA_REGION.has(unico)) {
                                         del.forEach(p => { p[campoSub] = null; });
                                     }
                                 });
