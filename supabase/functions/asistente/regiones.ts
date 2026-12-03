@@ -117,7 +117,8 @@ export const CORRECCIONES_REGIONES = "Correcciones del listado de regiones";
 export const PROMPT_REGIONES = "Necesito saber de qué regiones del mundo salen las ventas de cada una de estas empresas (dónde están sus clientes). " +
   "Ve una por una:\n" +
   "- Si dice \"sin regiones\", todavía no tengo nada: búscalas tú en su último reporte anual y dámelas completas. Son las más importantes.\n" +
-  "- Si ya trae regiones, revisa que coincidan con su último reporte anual; si algo está mal o desactualizado, explícame por qué en una o dos líneas.\n\n" +
+  "- Si ya trae regiones, revisa que coincidan con su último reporte anual; si algo está mal o desactualizado, explícame por qué en una o dos líneas. " +
+  "También cámbiala si no separa Estados Unidos y el reporte sí lo da.\n\n" +
   "De dónde sacarlas: el reporte anual más reciente (10-K, 20-F, 40-F o su informe anual), en la nota de ventas por región o por país " +
   "(\"revenue by geographic area\", \"disaggregation of revenue\") o, si la empresa se organiza por regiones, en sus segmentos. Búscalo en internet. " +
   "Si una empresa vende sólo en su país (una aseguradora de salud de Estados Unidos, una eléctrica, una cadena de restaurantes local), ponla 100% en ese país. " +
@@ -131,6 +132,10 @@ export const PROMPT_REGIONES = "Necesito saber de qué regiones del mundo salen 
   `Las regiones son sólo éstas: ${REGIONES.join(", ")}. Dentro de una región va un país sólo si el reporte lo separa (Norteamérica - Estados Unidos, ` +
   `Asia-Pacífico - China); en una región con países, lo que no se separa va en "Región - ${SIN_DESGLOSE}". Américas, EMEA y Resto del mundo ` +
   "sólo cuando la empresa no separa más (\"Other countries\", \"International\" o \"Non-US\" → Resto del mundo). No repartas a ojo lo que el reporte no separa. " +
+  "Lo más importante es separar Estados Unidos: casi todas las empresas de Estados Unidos dan sus ventas en Estados Unidos en la nota por país, " +
+  "aunque sus regiones digan \"Americas\" o \"North America\". Si el reporte las da, ponlas como \"Norteamérica - Estados Unidos\" y réstalas de " +
+  "la región que las incluye: lo que queda va como \"Américas\" o \"Norteamérica\" (ya sin Estados Unidos). Por ejemplo, Americas 40% y " +
+  "Estados Unidos 35% → Norteamérica - Estados Unidos 35%, Américas 5%. " +
   "Los porcentajes salen de las cifras del reporte (cada región entre el total) y suman 100.\n\n" +
   `Al final, en un solo bloque de código, dame las correcciones para pegarlas en mi app: la primera línea dice "${CORRECCIONES_REGIONES}" ` +
   "y luego todas las que tenían \"sin regiones\" y encontraste, más las que cambian, completas y en el mismo formato (nombre, ticker y el año " +
