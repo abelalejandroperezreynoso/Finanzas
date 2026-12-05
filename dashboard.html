@@ -15531,8 +15531,7 @@
                                 // EMEA no tiene países propios: sus colores van en Europa y en Medio Oriente y África cuando
                                 // éstas no tienen nada suyo
                                 const zonaPintada = (z) => areas['zona:' + z] || ((z === 'Europa' || z === 'Medio Oriente y África') ? areas['zona:EMEA'] : null);
-                                // Primero los rellenos con una línea fina y oscura entre países; encima, sin tapar nada, la orilla
-                                // clara de los países con dato propio y la blanca de lo elegido
+                                // Los rellenos con una línea fina y oscura entre países; encima, sin tapar nada, la orilla blanca del país elegido
                                 const orillas = [], marcas = [];
                                 const formas = mapa.paises.map(p => {
                                     const az = zonaPintada(p.z);
@@ -15542,11 +15541,10 @@
                                     const destino = ap ? 'pais:' + p.c : az ? az.clave : 'zona:' + p.z;
                                     const datos = `data-mapa="${destino}" data-z="${p.z}" data-c="${p.c}"`;
                                     if (!p.d) {
-                                        if (ap) marcas.push(`<circle ${datos} vector-effect="non-scaling-stroke" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${relleno}" stroke="${elegido ? '#fff' : 'rgba(255,255,255,0.6)'}" stroke-width="${elegido ? 1.5 : 0.8}"/>`);
+                                        if (ap) marcas.push(`<circle ${datos} vector-effect="non-scaling-stroke" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${relleno}" stroke="${sel === 'pais:' + p.c ? '#fff' : 'rgba(0,0,0,0.6)'}" stroke-width="${sel === 'pais:' + p.c ? 1.5 : 0.6}"${sel && !elegido ? ' fill-opacity="0.3"' : ''}/>`);
                                         return '';
                                     }
                                     if (elegido && sel === 'pais:' + p.c) orillas.push(`<path d="${p.d}" stroke="#fff" stroke-width="1.3"/>`);
-                                    else if (ap && !(sel && !elegido)) orillas.push(`<path d="${p.d}" stroke="rgba(255,255,255,0.45)" stroke-width="0.7"/>`);
                                     // Con algo elegido, lo demás se apaga
                                     const apagado = sel && !elegido ? ' fill-opacity="0.3"' : '';
                                     return `<path ${datos} vector-effect="non-scaling-stroke" d="${p.d}" fill="${relleno}"${apagado}/>`;
