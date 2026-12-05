@@ -1426,7 +1426,10 @@
                 .mapa-mundo { color: #ddd; }
                 .mapa-mundo button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; width: auto; min-height: 0; height: auto; text-align: left; cursor: pointer; box-shadow: none; }
                 .mm-lienzo { position: relative; }
-                .mm-lienzo svg { width: 100%; display: block; }
+                .mm-lienzo svg { width: 100%; display: block; touch-action: pan-y; }
+                .mapa-mundo .mm-centrar { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 14px; background: rgba(30,30,34,0.85);
+                    color: #fff; font-size: 16px; line-height: 28px; text-align: center; }
+                .mapa-mundo .mm-centrar[hidden] { display: none; }
                 .mm-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; padding: 8px 0 2px; }
                 .mapa-mundo .mm-tarjeta { border-radius: 6px; padding: 6px 7px; display: flex; flex-direction: column; gap: 1px; color: #fff; min-width: 0; }
                 .mm-tarjeta .mm-nombre { font-size: 10.5px; opacity: 0.9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -15411,16 +15414,89 @@
                                 const y = h >= mapa.alto ? (mapa.alto - h) / 2 : Math.min(Math.max(cy - h / 2, 0), mapa.alto - h);
                                 return [x, y, w, h];
                             }
+                            function ponerVistaMapaMundo(svg, v) {
+                                const mapa = window.MAPA_MUNDO;
+                                vistaMapaMundo = v;
+                                svg.setAttribute('viewBox', v.map(n => n.toFixed(1)).join(' '));
+                                // Los puntos de los países chicos no crecen con el acercamiento
+                                const r = (6 * v[2] / mapa.ancho).toFixed(2);
+                                svg.querySelectorAll('circle').forEach(c => c.setAttribute('r', r));
+                                // Con el mundo entero, deslizar mueve la página; acercado, mueve el mapa
+                                const todo = v[2] >= mapa.ancho - 0.5;
+                                svg.style.touchAction = todo ? 'pan-y' : 'none';
+                                const boton = svg.parentNode && svg.parentNode.querySelector('.mm-centrar');
+                                if (boton) boton.hidden = todo && !seleccionMapaMundo;
+                            }
+                            // Un dedo mueve el mapa y dos lo acercan o alejan; lo que se arrastró no cuenta como toque
+                            function gestosMapaMundo(svg) {
+                                const mapa = window.MAPA_MUNDO;
+                                const dedos = new Map();
+                                let inicio = null, movido = false;
+                                const vista = () => vistaMapaMundo || [0, 0, mapa.ancho, mapa.alto];
+                                const empezar = () => { inicio = { v: vista().slice(), p: [...dedos.values()].map(d => ({ ...d })) }; };
+                                const acomodar = (x, y, w, h) => {
+                                    const r = w / h;
+                                    if (w > mapa.ancho) { w = mapa.ancho; h = w / r; }
+                                    if (w < mapa.ancho * 0.06) { w = mapa.ancho * 0.06; h = w / r; }
+                                    x = w >= mapa.ancho ? (mapa.ancho - w) / 2 : Math.min(Math.max(x, 0), mapa.ancho - w);
+                                    y = h >= mapa.alto ? (mapa.alto - h) / 2 : Math.min(Math.max(y, 0), mapa.alto - h);
+                                    return [x, y, w, h];
+                                };
+                                svg.addEventListener('pointerdown', (ev) => {
+                                    if (!dedos.size) movido = false;
+                                    dedos.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+                                    empezar();
+                                });
+                                svg.addEventListener('pointermove', (ev) => {
+                                    if (!dedos.has(ev.pointerId) || !inicio) return;
+                                    dedos.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+                                    const caja = svg.getBoundingClientRect();
+                                    const [vx, vy, vw, vh] = inicio.v;
+                                    const ahora = [...dedos.values()];
+                                    if (ahora.length === 1 && inicio.p.length === 1) {
+                                        const dx = ahora[0].x - inicio.p[0].x, dy = ahora[0].y - inicio.p[0].y;
+                                        if (!movido && Math.hypot(dx, dy) < 6) return;
+                                        // Con el mundo entero a la vista no hay a dónde moverlo: se deja deslizar la página
+                                        if (vw >= mapa.ancho - 0.5) return;
+                                        movido = true;
+                                        cancelAnimationFrame(animacionMapaMundo);
+                                        const k = vw / caja.width;
+                                        ponerVistaMapaMundo(svg, acomodar(vx - dx * k, vy - dy * k, vw, vh));
+                                    } else if (ahora.length >= 2 && inicio.p.length >= 2) {
+                                        movido = true;
+                                        cancelAnimationFrame(animacionMapaMundo);
+                                        const centro = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+                                        const c0 = centro(inicio.p[0], inicio.p[1]), c1 = centro(ahora[0], ahora[1]);
+                                        const d0 = Math.hypot(inicio.p[0].x - inicio.p[1].x, inicio.p[0].y - inicio.p[1].y);
+                                        const d1 = Math.hypot(ahora[0].x - ahora[1].x, ahora[0].y - ahora[1].y);
+                                        if (d1 < 1) return;
+                                        const w = vw * d0 / d1, h = w * vh / vw;
+                                        // El punto que estaba bajo los dedos sigue bajo los dedos
+                                        const mx = vx + (c0.x - caja.left) / caja.width * vw, my = vy + (c0.y - caja.top) / caja.height * vh;
+                                        ponerVistaMapaMundo(svg, acomodar(mx - (c1.x - caja.left) / caja.width * w, my - (c1.y - caja.top) / caja.height * h, w, h));
+                                    }
+                                    if (movido) ev.preventDefault();
+                                });
+                                const soltar = (ev) => { if (dedos.delete(ev.pointerId)) empezar(); };
+                                svg.addEventListener('pointerup', soltar);
+                                svg.addEventListener('pointercancel', soltar);
+                                svg.addEventListener('pointerleave', soltar);
+                                svg.addEventListener('click', (ev) => { if (movido) { ev.stopPropagation(); ev.preventDefault(); movido = false; } }, true);
+                                // En la computadora, la rueda acerca o aleja
+                                svg.addEventListener('wheel', (ev) => {
+                                    ev.preventDefault();
+                                    cancelAnimationFrame(animacionMapaMundo);
+                                    const caja = svg.getBoundingClientRect();
+                                    const [vx, vy, vw, vh] = vista();
+                                    const f = Math.exp(ev.deltaY * 0.002);
+                                    const w = vw * f, h = w * vh / vw;
+                                    const mx = vx + (ev.clientX - caja.left) / caja.width * vw, my = vy + (ev.clientY - caja.top) / caja.height * vh;
+                                    ponerVistaMapaMundo(svg, acomodar(mx - (ev.clientX - caja.left) / caja.width * w, my - (ev.clientY - caja.top) / caja.height * h, w, h));
+                                }, { passive: false });
+                            }
                             function animarVistaMapaMundo(svg, destino) {
                                 cancelAnimationFrame(animacionMapaMundo);
-                                const ancho = window.MAPA_MUNDO.ancho;
-                                const poner = (v) => {
-                                    vistaMapaMundo = v;
-                                    svg.setAttribute('viewBox', v.map(n => n.toFixed(1)).join(' '));
-                                    // Los puntos de los países chicos no crecen con el acercamiento
-                                    const r = (6 * v[2] / ancho).toFixed(2);
-                                    svg.querySelectorAll('circle').forEach(c => c.setAttribute('r', r));
-                                };
+                                const poner = (v) => ponerVistaMapaMundo(svg, v);
                                 const desde = vistaMapaMundo || destino;
                                 const quieto = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                                 if (quieto || desde.every((n, i) => Math.abs(n - destino[i]) < 0.5)) { poner(destino); return; }
@@ -15496,10 +15572,11 @@
                                 }
 
                                 contenedor.innerHTML = `<div class="mapa-mundo">
-                                    <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg></div>
+                                    <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg><button type="button" class="mm-centrar" data-mapa="" hidden aria-label="Ver el mundo entero">⤢</button></div>
                                     <div class="mm-tarjetas">${tarjetas}</div>
                                     ${detalle ? `<div class="mm-detalle">${detalle}</div>` : ''}</div>`;
                                 const svgMapa = contenedor.querySelector('.mm-lienzo svg');
+                                gestosMapaMundo(svgMapa);
                                 animarVistaMapaMundo(svgMapa, cajaMapaMundo(svgMapa, mapa, sel ? areas[sel] : null));
                                 contenedor.querySelector('.mapa-mundo').addEventListener('click', (ev) => {
                                     const el = ev.target.closest('[data-mapa]');
