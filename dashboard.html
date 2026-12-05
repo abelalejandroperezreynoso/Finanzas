@@ -1426,8 +1426,9 @@
                 .mm-lienzo { position: relative; }
                 .mm-lienzo svg { width: 100%; display: block; }
                 .mapa-mundo .mm-etiqueta { position: absolute; transform: translate(-50%, -50%); background: rgba(10,10,12,0.78); border: 1px solid; border-radius: 6px;
-                    padding: 2px 5px; font-size: 9px; line-height: 1.2; text-align: center; white-space: nowrap; display: flex; flex-direction: column; align-items: center; }
-                .mm-etiqueta b { font-size: 11px; color: #fff; }
+                    padding: 1px 4px; font-size: 8px; line-height: 1.15; text-align: center; white-space: nowrap; display: flex; flex-direction: column; align-items: center; }
+                .mm-etiqueta b { font-size: 10px; color: #fff; }
+                .mm-etiqueta .mm-gan { font-size: 8px; }
                 .mm-etiqueta .mm-nombre { color: #bbb; }
                 .mapa-mundo .mm-elegida { box-shadow: 0 0 0 1.5px #fff; }
                 .mm-fueras { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 2px 2px; }
@@ -15311,7 +15312,7 @@
                                 'Latinoamérica': { color: '#3fae5a', x: 320, y: 320 },
                                 'Europa': { color: '#e0503f', x: 545, y: 72 },
                                 'EMEA': { color: '#b3478f', x: 455, y: 175 },
-                                'Medio Oriente y África': { color: '#e0b23a', x: 560, y: 270 },
+                                'Medio Oriente y África': { color: '#e0b23a', x: 585, y: 300, corto: 'M. Oriente y África' },
                                 'Asia-Pacífico': { color: '#ee8a3a', x: 830, y: 255 }
                             };
                             let indicePaisesMapaMundo = null;
@@ -15372,6 +15373,33 @@
                                 return { areas, total };
                             }
 
+                            // Las etiquetas que se enciman se separan: la que pesa menos se mueve hacia abajo (o hacia
+                            // arriba si ya no cabe) y hacia los lados lo justo para no salirse del mapa
+                            function acomodarEtiquetasMapaMundo(lienzo) {
+                                if (!lienzo) return;
+                                const caja = lienzo.getBoundingClientRect();
+                                const ets = Array.from(lienzo.querySelectorAll('.mm-etiqueta'))
+                                    .sort((a, b) => Number(b.dataset.peso) - Number(a.dataset.peso));
+                                const r = ets.map(el => {
+                                    const b = el.getBoundingClientRect();
+                                    return { el, x: b.left - caja.left, y: b.top - caja.top, w: b.width, h: b.height };
+                                });
+                                r.forEach(e => { e.x = Math.max(0, Math.min(caja.width - e.w, e.x)); });
+                                const choca = (a, b) => a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2;
+                                for (let i = 1; i < r.length; i++) {
+                                    for (let vuelta = 0; vuelta < 12; vuelta++) {
+                                        const otra = r.slice(0, i).find(o => choca(r[i], o));
+                                        if (!otra) break;
+                                        const abajo = otra.y + otra.h + 3;
+                                        if (abajo + r[i].h <= caja.height) r[i].y = abajo;
+                                        else r[i].y = Math.max(0, otra.y - r[i].h - 3);
+                                        if (choca(r[i], otra)) r[i].x = r[i].x + r[i].w / 2 < otra.x + otra.w / 2
+                                            ? Math.max(0, otra.x - r[i].w - 3) : Math.min(caja.width - r[i].w, otra.x + otra.w + 3);
+                                    }
+                                }
+                                r.forEach(e => { e.el.style.transform = 'none'; e.el.style.left = e.x + 'px'; e.el.style.top = e.y + 'px'; });
+                            }
+
                             function pintarMapaMundoInversiones(contenedor, totalEl, empresas) {
                                 const mapa = window.MAPA_MUNDO;
                                 const { areas, total } = areasMapaMundo(empresas);
@@ -15405,11 +15433,12 @@
                                     return `<path data-mapa="${destino}" d="${p.d}" fill="${relleno}" fill-opacity="${op > 0 ? op.toFixed(2) : 1}" stroke="${borde}" stroke-width="${ancho}"/>`;
                                 }).join('');
 
-                                const etiquetas = zonas.map(a => {
+                                // Las de menos de medio punto no llevan etiqueta (siguen en la lista de abajo)
+                                const etiquetas = zonas.filter(a => pct(a.valor) >= 0.5 || sel === a.clave).map(a => {
                                     const z = ZONAS_MAPA_MUNDO[a.zona];
                                     const elegida = sel === a.clave;
-                                    return `<button type="button" class="mm-etiqueta${elegida ? ' mm-elegida' : ''}" data-mapa="${a.clave}" style="left:${z.x / mapa.ancho * 100}%;top:${z.y / mapa.alto * 100}%;border-color:${z.color}">
-                                        <span class="mm-nombre">${escaparHtml(a.nombre)}</span><b>${txtPct(a.valor)}</b>${ganancia(a) ? `<span class="mm-gan">${ganancia(a)}</span>` : ''}</button>`;
+                                    return `<button type="button" class="mm-etiqueta${elegida ? ' mm-elegida' : ''}" data-mapa="${a.clave}" data-peso="${a.valor}" style="left:${z.x / mapa.ancho * 100}%;top:${z.y / mapa.alto * 100}%;border-color:${z.color}">
+                                        <span class="mm-nombre">${escaparHtml(z.corto || a.nombre)}</span><span><b>${txtPct(a.valor)}</b>${ganancia(a) ? ` <span class="mm-gan">${ganancia(a)}</span>` : ''}</span></button>`;
                                 }).join('');
 
                                 const fuera = Object.values(areas).filter(a => a.tipo === 'fuera').sort((a, b) => b.valor - a.valor);
@@ -15443,6 +15472,7 @@
                                     <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg>${etiquetas}</div>
                                     ${renglonesFuera ? `<div class="mm-fueras">${renglonesFuera}</div>` : ''}
                                     <div class="mm-detalle">${detalle}</div></div>`;
+                                acomodarEtiquetasMapaMundo(contenedor.querySelector('.mm-lienzo'));
                                 contenedor.querySelector('.mapa-mundo').addEventListener('click', (ev) => {
                                     const el = ev.target.closest('[data-mapa]');
                                     if (!el) return;
