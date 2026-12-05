@@ -17,6 +17,7 @@
     <script src="vendor/supabase-js.js"></script>
         <script src="vendor/chart.umd.min.js"></script>
         <script src="vendor/chartjs-chart-treemap.min.js"></script>
+        <script src="vendor/mapa-mundo.js"></script>
         
         <style>
         /* --- INICIO: Evitar selección de texto accidental --- */
@@ -1420,6 +1421,31 @@
                    de pestañas: 155 = 5 de aire bajo la barra de estado + 64 del título y el pie + 78 de
                    la barra (16 de aire + 62) + 8 de aire sobre ella. */
                 #contenedorTreemapCategorias { height: 290px; overflow: hidden; }
+                .mapa-mundo { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; color: #ddd; }
+                .mapa-mundo button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; width: auto; min-height: 0; height: auto; text-align: left; cursor: pointer; box-shadow: none; }
+                .mm-lienzo { position: relative; }
+                .mm-lienzo svg { width: 100%; display: block; }
+                .mapa-mundo .mm-etiqueta { position: absolute; transform: translate(-50%, -50%); background: rgba(10,10,12,0.78); border: 1px solid; border-radius: 6px;
+                    padding: 2px 5px; font-size: 9px; line-height: 1.2; text-align: center; white-space: nowrap; display: flex; flex-direction: column; align-items: center; }
+                .mm-etiqueta b { font-size: 11px; color: #fff; }
+                .mm-etiqueta .mm-nombre { color: #bbb; }
+                .mapa-mundo .mm-elegida { box-shadow: 0 0 0 1.5px #fff; }
+                .mm-fueras { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 2px 2px; }
+                .mapa-mundo .mm-fuera { background: #222226; border-radius: 8px; padding: 4px 8px; font-size: 11px; display: flex; gap: 6px; color: #bbb; }
+                .mm-fuera b { color: #fff; }
+                .mm-detalle { padding: 8px 2px 4px; }
+                .mm-titulo { font-size: 13px; font-weight: 600; color: #fff; padding: 2px 0 6px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+                .mm-sub { color: #888; font-weight: normal; font-size: 11px; }
+                .mapa-mundo .mm-volver { font-size: 18px; line-height: 1; color: #4dd763; padding-right: 4px; }
+                .mm-paises { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
+                .mapa-mundo .mm-paises button { background: #222226; border-radius: 8px; padding: 3px 8px; font-size: 11px; color: #bbb; }
+                .mm-paises b { color: #fff; }
+                .mapa-mundo .mm-fila { position: relative; display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 6px 6px; font-size: 12px;
+                    border-radius: 6px; overflow: hidden; margin-bottom: 3px; background: #18181b; }
+                .mm-barra { position: absolute; left: 0; top: 0; bottom: 0; opacity: 0.28; }
+                .mm-fila-n, .mm-fila-v { position: relative; }
+                .mm-fila-v { color: #aaa; font-size: 11px; }
+                .mm-fila-v b { color: #fff; font-size: 12px; margin-left: 4px; }
                 @media (orientation: portrait) {
                     #contenedorTreemapCategorias.treemap-alto {
                         height: max(290px, calc(100vh - 95px));
@@ -13822,6 +13848,12 @@
                             // Con sectores puestos, otro botón del título dice cómo se ven: 'cuadros' (un recuadro por
                             // sector) o 'empresas' (las empresas dentro de su sector, cada sector con su barra, como
                             // los subsectores). Se recuerda entre sesiones.
+                            // Por regiones, en vez de recuadros, el mapa del mundo (se recuerda en el teléfono)
+                            let mapaRegionesTreemap = (function () {
+                                try { return localStorage.getItem('mapaRegionesTreemap') === '1'; } catch (e) { return false; }
+                            })();
+                            // Lo tocado en el mapa del mundo: 'zona:Europa', 'pais:CN', 'fuera:...' o null (el resumen)
+                            let seleccionMapaMundo = null;
                             let formaSectoresTreemap = (function () {
                                 try {
                                     if (localStorage.getItem('agrupacionTreemapInversiones') === 'agrupado') return 'empresas';
@@ -15269,6 +15301,166 @@
                                 }).filter(d => d.monto > 0);
                             }
 
+                            // ---- Mapa del mundo (Inversiones por regiones) ----
+                            // Cada zona del mapa se pinta con su color, más intenso mientras más de tu portafolio sale
+                            // de ahí; los países que las empresas separan se marcan aparte. Lo que no tiene lugar en
+                            // el mapa ("Internacional" sin desglose, lo que no separa de Estados Unidos, sin región,
+                            // la caja) va abajo, en su renglón. Tocar algo enseña de qué empresas sale.
+                            const ZONAS_MAPA_MUNDO = {
+                                'Norteamérica': { color: '#3b82d6', x: 190, y: 125 },
+                                'Latinoamérica': { color: '#3fae5a', x: 320, y: 320 },
+                                'Europa': { color: '#e0503f', x: 545, y: 72 },
+                                'EMEA': { color: '#b3478f', x: 455, y: 175 },
+                                'Medio Oriente y África': { color: '#e0b23a', x: 560, y: 270 },
+                                'Asia-Pacífico': { color: '#ee8a3a', x: 830, y: 255 }
+                            };
+                            let indicePaisesMapaMundo = null;
+                            function codigoPaisMapaMundo(nombre) {
+                                if (!nombre || !window.MAPA_MUNDO) return null;
+                                if (!indicePaisesMapaMundo) {
+                                    indicePaisesMapaMundo = {};
+                                    window.MAPA_MUNDO.paises.forEach(p => { indicePaisesMapaMundo[llavePais(p.n)] = p.c; });
+                                    Object.assign(indicePaisesMapaMundo, { eeuu: 'US', eua: 'US', usa: 'US', unitedstates: 'US', corea: 'KR', southkorea: 'KR',
+                                        holanda: 'NL', netherlands: 'NL', uk: 'GB', inglaterra: 'GB', unitedkingdom: 'GB', hongkong: 'HK', singapore: 'SG',
+                                        japan: 'JP', germany: 'DE', taiwan: 'TW', china: 'CN', mexico: 'MX', brazil: 'BR', canada: 'CA', emiratos: 'AE',
+                                        emiratosarabesunidos: 'AE', switzerland: 'CH', france: 'FR', india: 'IN', ireland: 'IE', italy: 'IT', spain: 'ES' });
+                                }
+                                return indicePaisesMapaMundo[llavePais(nombre)] || null;
+                            }
+                            const paisMapaMundo = (codigo) => window.MAPA_MUNDO.paises.find(p => p.c === codigo) || null;
+
+                            // Dónde cae en el mapa una parte de una empresa: { zona, pais } o { fuera }
+                            function destinoMapaMundo(p) {
+                                if (p.macro === MACRO_EEUU) return { zona: 'Norteamérica', pais: 'US' };
+                                if (p.macro === MACRO_AMERICAS_EEUU) return { fuera: MACRO_AMERICAS_EEUU };
+                                if (p.sub === todaRegion('Resto del mundo')) return { fuera: 'Fuera de EE. UU. sin desglose' };
+                                const codigo = codigoPaisMapaMundo(p.pais);
+                                const delPais = codigo && paisMapaMundo(codigo);
+                                if (p.sub === SIN_EEUU['Norteamérica'] || p.sub === SIN_EEUU['Américas']) {
+                                    return { zona: delPais ? delPais.z : (p.sub === SIN_EEUU['Norteamérica'] ? 'Norteamérica' : 'Latinoamérica'), pais: delPais ? codigo : null };
+                                }
+                                if (ZONAS_MAPA_MUNDO[p.sub]) return { zona: p.sub, pais: delPais ? codigo : null };
+                                return { fuera: p.sub || 'Sin región' };
+                            }
+
+                            // Cuánto de lo que se ve cae en cada zona, país y renglón de fuera, y de qué empresas
+                            function areasMapaMundo(empresas) {
+                                const areas = {};
+                                let total = 0;
+                                const sumar = (clave, nombre, d, f, extra) => {
+                                    const a = areas[clave] = areas[clave] || Object.assign({ clave, nombre, valor: 0, costo: 0, empresas: {} }, extra || {});
+                                    const valor = (d.real !== undefined ? d.real : d.monto) * f;
+                                    const costo = (d.esperado !== undefined ? d.esperado : d.monto) * f;
+                                    a.valor += valor; a.costo += costo;
+                                    const e = a.empresas[d.id] = a.empresas[d.id] || { id: d.id, nombre: (d.cat && d.cat.ticker) || d.nombre, fraccion: 0, valor: 0, costo: 0 };
+                                    e.fraccion += f; e.valor += valor; e.costo += costo;
+                                };
+                                empresas.forEach(d => {
+                                    total += d.real !== undefined ? d.real : d.monto;
+                                    if (d.esCaja || esCategoriaCajaGbm(d.cat)) { sumar('fuera:Efectivo', 'Efectivo', d, 1, { tipo: 'fuera' }); return; }
+                                    const partes = d.cat ? partesRegionesDeCategoria(d.cat) : [];
+                                    const suma = partes.reduce((t, p) => t + p.peso, 0);
+                                    if (!partes.length || !(suma > 0)) { sumar('fuera:Sin región', 'Sin región', d, 1, { tipo: 'fuera' }); return; }
+                                    partes.forEach(p => {
+                                        const f = p.peso / suma;
+                                        const dest = destinoMapaMundo(p);
+                                        if (dest.fuera) { sumar('fuera:' + dest.fuera, dest.fuera, d, f, { tipo: 'fuera' }); return; }
+                                        sumar('zona:' + dest.zona, dest.zona, d, f, { tipo: 'zona', zona: dest.zona });
+                                        if (dest.pais) sumar('pais:' + dest.pais, paisMapaMundo(dest.pais).n, d, f, { tipo: 'pais', zona: dest.zona, codigo: dest.pais });
+                                    });
+                                });
+                                return { areas, total };
+                            }
+
+                            function pintarMapaMundoInversiones(contenedor, totalEl, empresas) {
+                                const mapa = window.MAPA_MUNDO;
+                                const { areas, total } = areasMapaMundo(empresas);
+                                if (seleccionMapaMundo && !areas[seleccionMapaMundo]) seleccionMapaMundo = null;
+                                const pct = (v) => total > 0 ? v / total * 100 : 0;
+                                const txtPct = (v) => { const x = pct(v); return x > 0 && x < 0.1 ? '<0.1%' : `${x.toFixed(1)}%`; };
+                                const ganancia = (a) => {
+                                    const g = a.valor - a.costo;
+                                    if (Math.abs(g) < 0.005) return '';
+                                    return `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}</span>`;
+                                };
+                                const zonas = Object.keys(ZONAS_MAPA_MUNDO).map(z => areas['zona:' + z]).filter(Boolean);
+                                const maxZona = Math.max(0.000001, ...zonas.map(a => a.valor));
+                                const maxPais = Math.max(0.000001, ...Object.values(areas).filter(a => a.tipo === 'pais').map(a => a.valor));
+                                const sel = seleccionMapaMundo;
+                                const zonaSel = sel && areas[sel] ? areas[sel].zona : null;
+
+                                const formas = mapa.paises.map(p => {
+                                    const az = areas['zona:' + p.z];
+                                    const ap = areas['pais:' + p.c];
+                                    const color = ZONAS_MAPA_MUNDO[p.z].color;
+                                    // La zona, más fuerte mientras más pesa; el país con dato propio, más fuerte todavía
+                                    const op = ap ? 0.75 + 0.25 * Math.sqrt(ap.valor / maxPais)
+                                        : az ? 0.3 + 0.4 * Math.sqrt(az.valor / maxZona) : 0;
+                                    const relleno = op > 0 ? color : '#2a2a2e';
+                                    const elegido = !!sel && (sel === 'pais:' + p.c || sel === 'zona:' + p.z);
+                                    const borde = elegido ? '#fff' : ap ? 'rgba(255,255,255,0.55)' : '#101012';
+                                    const ancho = elegido ? 1.6 : ap ? 0.9 : 0.5;
+                                    const destino = ap ? 'pais:' + p.c : 'zona:' + p.z;
+                                    if (!p.d) return ap ? `<circle data-mapa="${destino}" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${color}" stroke="${borde}" stroke-width="${ancho + 0.6}"/>` : '';
+                                    return `<path data-mapa="${destino}" d="${p.d}" fill="${relleno}" fill-opacity="${op > 0 ? op.toFixed(2) : 1}" stroke="${borde}" stroke-width="${ancho}"/>`;
+                                }).join('');
+
+                                const etiquetas = zonas.map(a => {
+                                    const z = ZONAS_MAPA_MUNDO[a.zona];
+                                    const elegida = sel === a.clave;
+                                    return `<button type="button" class="mm-etiqueta${elegida ? ' mm-elegida' : ''}" data-mapa="${a.clave}" style="left:${z.x / mapa.ancho * 100}%;top:${z.y / mapa.alto * 100}%;border-color:${z.color}">
+                                        <span class="mm-nombre">${escaparHtml(a.nombre)}</span><b>${txtPct(a.valor)}</b>${ganancia(a) ? `<span class="mm-gan">${ganancia(a)}</span>` : ''}</button>`;
+                                }).join('');
+
+                                const fuera = Object.values(areas).filter(a => a.tipo === 'fuera').sort((a, b) => b.valor - a.valor);
+                                const renglonesFuera = fuera.map(a => `<button type="button" class="mm-fuera${sel === a.clave ? ' mm-elegida' : ''}" data-mapa="${a.clave}">
+                                    <span>${escaparHtml(a.nombre)}</span><b>${txtPct(a.valor)}</b></button>`).join('');
+
+                                // Abajo: sin nada tocado, todas las zonas y renglones de más a menos; tocado algo, sus países y sus empresas
+                                let detalle;
+                                const fila = (clave, nombre, v, extra, color) => `<button type="button" class="mm-fila" data-mapa="${clave}">
+                                    <span class="mm-barra" style="width:${Math.min(100, pct(v)).toFixed(1)}%;background:${color || '#555'}"></span>
+                                    <span class="mm-fila-n">${nombre}</span><span class="mm-fila-v">${extra}<b>${txtPct(v)}</b></span></button>`;
+                                if (!sel) {
+                                    const todas = zonas.concat(fuera).sort((a, b) => b.valor - a.valor);
+                                    detalle = `<div class="mm-titulo">De dónde salen tus ventas</div>` + todas.map(a => fila(a.clave, escaparHtml(a.nombre),
+                                        a.valor, '', a.zona ? ZONAS_MAPA_MUNDO[a.zona].color : '#666')).join('');
+                                } else {
+                                    const a = areas[sel];
+                                    const color = a.zona ? ZONAS_MAPA_MUNDO[a.zona].color : '#666';
+                                    const paises = a.tipo === 'zona' ? Object.values(areas).filter(x => x.tipo === 'pais' && x.zona === a.zona).sort((x, y) => y.valor - x.valor) : [];
+                                    const emp = Object.values(a.empresas).sort((x, y) => y.valor - x.valor);
+                                    detalle = `<div class="mm-titulo"><button type="button" class="mm-volver" data-mapa="">‹</button>${escaparHtml(a.nombre)} · ${txtPct(a.valor)} <span class="mm-sub">${fMoneda(a.valor)} ${ganancia(a)}</span></div>`
+                                        + (paises.length ? `<div class="mm-paises">${paises.map(x => `<button type="button" data-mapa="${x.clave}">${escaparHtml(x.nombre)} <b>${txtPct(x.valor)}</b></button>`).join('')}</div>` : '')
+                                        + emp.map(e => {
+                                            const g = e.valor - e.costo;
+                                            const gTxt = e.costo > 0 ? `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : ''}${(g / e.costo * 100).toFixed(1)}%</span> · ` : '';
+                                            return fila(sel, `${escaparHtml(e.nombre)} <span class="mm-sub">${e.fraccion >= 0.9995 ? 'toda' : Math.round(e.fraccion * 100) + '%'}</span>`, e.valor, gTxt, color);
+                                        }).join('');
+                                }
+
+                                contenedor.innerHTML = `<div class="mapa-mundo">
+                                    <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg>${etiquetas}</div>
+                                    ${renglonesFuera ? `<div class="mm-fueras">${renglonesFuera}</div>` : ''}
+                                    <div class="mm-detalle">${detalle}</div></div>`;
+                                contenedor.querySelector('.mapa-mundo').addEventListener('click', (ev) => {
+                                    const el = ev.target.closest('[data-mapa]');
+                                    if (!el) return;
+                                    const clave = el.getAttribute('data-mapa');
+                                    seleccionMapaMundo = !clave || clave === seleccionMapaMundo ? null : clave;
+                                    pintarMapaMundoInversiones(contenedor, totalEl, empresas);
+                                });
+
+                                if (totalEl) {
+                                    const valor = empresas.reduce((t, d) => t + (d.real !== undefined ? d.real : d.monto), 0);
+                                    const costo = empresas.reduce((t, d) => t + (d.esperado !== undefined ? d.esperado : d.monto), 0);
+                                    const g = valor - costo;
+                                    const n = empresas.filter(d => !d.esCaja).length;
+                                    totalEl.innerHTML = `<span style="color: #888; white-space: nowrap;">${n} ${n === 1 ? 'empresa' : 'empresas'}</span>
+                                        <strong style="color: #4dd763; white-space: nowrap;">${fMoneda(valor)} <span style="color: #888; font-weight: normal;">de ${fMoneda(costo)} ${monedaTreemapInversiones.toUpperCase()}</span>${Math.abs(g) >= 0.005 ? ` <span style="color: ${g >= 0 ? '#4dd763' : '#ff5c5c'}; font-weight: bold;">${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}</span>` : ''}</strong>`;
+                                }
+                            }
+
                             // "Cuadros" dentro de un sector: un recuadro por subsector con las piezas que le tocan
                             function agruparPorSubsectorTreemap(piezas) {
                                 const porSub = {};
@@ -15431,6 +15623,20 @@
                             // La agrupación y el "Mostrar" ya no tienen pastilla: cada uno se alterna por su
                             // lado tocándolo en el título del mapa (Empresas ↔ Sectores, Todo ↔ Accesible).
                             function alternarFormaSectoresTreemap() {
+                                // Por regiones arriba, el botón da una vuelta más: cuadros → empresas → mapa del mundo
+                                if (porRegionesTreemap() && !sectorTreemapInversiones) {
+                                    if (mapaRegionesTreemap) { mapaRegionesTreemap = false; formaSectoresTreemap = 'cuadros'; }
+                                    else if (formaSectoresTreemap === 'empresas') { mapaRegionesTreemap = true; seleccionMapaMundo = null; }
+                                    else formaSectoresTreemap = 'empresas';
+                                    try {
+                                        localStorage.setItem('formaSectoresTreemap', formaSectoresTreemap);
+                                        localStorage.setItem('mapaRegionesTreemap', mapaRegionesTreemap ? '1' : '0');
+                                    } catch (e) { /* sin almacenamiento */ }
+                                    subsectorTreemapInversiones = null;
+                                    empresaTreemapInversiones = null;
+                                    repintarTreemapCategorias();
+                                    return;
+                                }
                                 formaSectoresTreemap = formaSectoresTreemap === 'empresas' ? 'cuadros' : 'empresas';
                                 try { localStorage.setItem('formaSectoresTreemap', formaSectoresTreemap); } catch (e) { /* sin almacenamiento */ }
                                 // Dentro de un sector se queda en él: sólo cambia cómo se ven sus subsectores
@@ -15447,6 +15653,8 @@
 
                             // Los dos iconos del botón de forma de los sectores. Cuadros: un mapa de recuadros lisos.
                             // Empresas: dos grupos, cada uno con su barra arriba y sus recuadros dentro.
+                            // El mapa del mundo (por regiones): un mapa doblado
+                            const ICONO_MAPA_MUNDO_TREEMAP = '<svg viewBox="0 0 18 16" width="18" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M1 3.5l5-2 6 2 5-2v11l-5 2-6-2-5 2z"/><path d="M6 1.5v11M12 3.5v11"/></svg>';
                             const ICONO_CUADROS_SECTORES_TREEMAP = '<svg viewBox="0 0 18 16" width="18" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="1" y="1" width="16" height="14" rx="2.5"/><path d="M10 1v14M10 8h7"/></svg>';
                             const ICONO_EMPRESAS_EN_SECTORES_TREEMAP = '<svg viewBox="0 0 18 16" width="18" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="1" y="1" width="16" height="14" rx="2.5"/><path d="M1 5.5h16M10 1v14M5.5 5.5v9.5M10 10.5h7"/><path d="M2 2h7.2v2.7H2zM10.8 2H16v2.7h-5.2z" fill="currentColor" stroke="none"/></svg>';
                             // Los de la agrupación: un edificio para empresas y una gráfica de pastel para sectores
@@ -16269,6 +16477,9 @@
                                         && (!porSector || !sectorAbierto || sectoresDeCategoriaTreemap(c).indexOf(sectorAbierto) >= 0))
                                     : null;
                                 if (!empresaAbierta) empresaTreemapInversiones = null;
+                                // Por regiones, arriba, el mapa del mundo en lugar de los recuadros
+                                const mapaMundoVisible = esPortafolio && porRegionesTreemap() && mapaRegionesTreemap && !!window.MAPA_MUNDO
+                                    && !sectorAbierto && !empresaAbierta && (!!cuentaAbierta || !hayCapaCuentas);
 
                                 // El sector y la industria abiertos (vista "Empresas"); si ya no queda nada en ellos, se sube
                                 const enCapaGics = esPortafolio && !porSector && (!!cuentaAbierta || !hayCapaCuentas);
@@ -16436,8 +16647,9 @@
                                     // Con sectores, el botón de al lado: cuadros ⇄ empresas dentro de su sector
                                     const trozoForma = porSector
                                         ? {
-                                            icono: empresasEnSectores ? ICONO_EMPRESAS_EN_SECTORES_TREEMAP : ICONO_CUADROS_SECTORES_TREEMAP,
-                                            etiqueta: porRegionesTreemap() ? (empresasEnSectores ? 'Empresas por región' : 'Un cuadro por región')
+                                            icono: mapaMundoVisible ? ICONO_MAPA_MUNDO_TREEMAP : empresasEnSectores ? ICONO_EMPRESAS_EN_SECTORES_TREEMAP : ICONO_CUADROS_SECTORES_TREEMAP,
+                                            etiqueta: mapaMundoVisible ? 'Mapa del mundo'
+                                                : porRegionesTreemap() ? (empresasEnSectores ? 'Empresas por región' : 'Un cuadro por región')
                                                 : empresasEnSectores ? 'Empresas por sector' : 'Un cuadro por sector',
                                             alTocar: alternarFormaSectoresTreemap
                                         }
@@ -16756,6 +16968,12 @@
                                         : `No hay ${entradas ? 'entradas' : 'salidas'} en este periodo.`;
                                     contenedor.innerHTML = `<p style="color: #888; font-size: 0.85em; text-align: center; margin: 0; padding-top: 90px;">${motivo}</p>`;
                                     if (totalEl) totalEl.innerHTML = '';
+                                    return;
+                                }
+
+                                if (mapaMundoVisible) {
+                                    if (miTreemapCategorias) { miTreemapCategorias.destroy(); miTreemapCategorias = null; }
+                                    pintarMapaMundoInversiones(contenedor, totalEl, empresasDelNivel);
                                     return;
                                 }
 
