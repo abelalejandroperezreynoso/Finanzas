@@ -1421,7 +1421,9 @@
                    de pestañas: 155 = 5 de aire bajo la barra de estado + 64 del título y el pie + 78 de
                    la barra (16 de aire + 62) + 8 de aire sobre ella. */
                 #contenedorTreemapCategorias { height: 290px; overflow: hidden; }
-                .mapa-mundo { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; color: #ddd; }
+                /* El mapa del mundo no se desliza por dentro: el recuadro mide lo que trae */
+                #contenedorTreemapCategorias.con-mapa-mundo { height: auto !important; overflow: visible; }
+                .mapa-mundo { color: #ddd; }
                 .mapa-mundo button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; width: auto; min-height: 0; height: auto; text-align: left; cursor: pointer; box-shadow: none; }
                 .mm-lienzo { position: relative; }
                 .mm-lienzo svg { width: 100%; display: block; }
@@ -16361,6 +16363,7 @@
 
                                 contextoTreemapCategorias = { meses: meses || [], indice: indice };
                                 contenedor.classList.toggle('treemap-alto', tipoTreemapCategorias === 'inversion');
+                                contenedor.classList.remove('con-mapa-mundo');
                                 actualizarTituloInicio();
                                 actualizarSaldoPrincipal();
 
@@ -16961,6 +16964,7 @@
                                     return;
                                 }
 
+                                contenedor.classList.toggle('con-mapa-mundo', mapaMundoVisible);
                                 if (mapaMundoVisible) {
                                     if (miTreemapCategorias) { miTreemapCategorias.destroy(); miTreemapCategorias = null; }
                                     pintarMapaMundoInversiones(contenedor, totalEl, empresasDelNivel);
