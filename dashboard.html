@@ -16632,9 +16632,10 @@
                                         && (!porSector || !sectorAbierto || sectoresDeCategoriaTreemap(c).indexOf(sectorAbierto) >= 0))
                                     : null;
                                 if (!empresaAbierta) empresaTreemapInversiones = null;
-                                // Por regiones, arriba, el mapa del mundo en lugar de los recuadros
+                                // Por regiones, arriba, el mapa del mundo en lugar de los recuadros. También en la capa de
+                                // cuentas: ahí junta todas, sin tener que cruzar el recuadro de la cuenta
                                 const mapaMundoVisible = esPortafolio && porRegionesTreemap() && mapaRegionesTreemap && !!window.MAPA_MUNDO
-                                    && !sectorAbierto && !empresaAbierta && (!!cuentaAbierta || !hayCapaCuentas);
+                                    && !sectorAbierto && !empresaAbierta;
 
                                 // El sector y la industria abiertos (vista "Empresas"); si ya no queda nada en ellos, se sube
                                 const enCapaGics = esPortafolio && !porSector && (!!cuentaAbierta || !hayCapaCuentas);
@@ -16830,7 +16831,7 @@
                                     } else if (cuentaAbierta) {
                                         pintarTituloTreemapInversiones(tituloEl, `‹ ${cuentaAbierta.nombre}`, () => subirNivelTreemap(),
                                             [trozoAgrupacion, trozoVista, trozoForma].filter(Boolean));
-                                    } else if (esPortafolio && !hayCapaCuentas) {
+                                    } else if (esPortafolio && (!hayCapaCuentas || mapaMundoVisible)) {
                                         // Sin capa de cuentas la agrupación se aplica aquí mismo
                                         pintarTituloTreemapInversiones(tituloEl, 'Portafolio', null, [trozoAgrupacion, trozoVista, trozoForma].filter(Boolean));
                                     } else if (esPortafolio) {
