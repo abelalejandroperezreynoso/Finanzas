@@ -15357,16 +15357,50 @@
                             }
 
                             // Cuánto de lo que se ve cae en cada zona, país y renglón de fuera, y de qué empresas
+                            // Lo que se suma de cada empresa (por la parte que le toca a la zona): lo que vale, lo que costó,
+                            // la plusvalía y, de las que tienen ritmo, lo necesario para sacar el rendimiento por mes como el
+                            // pie de los cuadros (los meses se ponderan por lo que costó)
+                            const cifrasVaciasMapaMundo = () => ({ valor: 0, costo: 0, plus: 0, rCosto: 0, rValor: 0, rMeses: 0 });
+                            function acumularCifrasMapaMundo(a, d, f) {
+                                const valor = (d.real !== undefined ? d.real : d.monto) * f;
+                                const costo = (d.esperado !== undefined ? d.esperado : d.monto) * f;
+                                a.valor += valor; a.costo += costo;
+                                if (d.esperado > 0 && d.real !== undefined) a.plus += (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) * f;
+                                if (d.mensual !== undefined && d.meses !== undefined && d.esperado > 0) {
+                                    a.rCosto += costo; a.rValor += valor; a.rMeses += d.meses * costo;
+                                }
+                            }
+                            // Lo que enseña el mapa según la vista de arriba (Total, % Portafolio, Ganancia %, Mensual,
+                            // Sostenido o Plusvalía), con las mismas cuentas que los cuadros
+                            function medidaMapaMundo(x) {
+                                const vista = rendimientoTreemapInversiones;
+                                const total = x.costo > 0 ? (x.valor - x.costo) / x.costo * 100 : 0;
+                                const meses = x.rCosto > 0 ? x.rMeses / x.rCosto : null;
+                                const mensual = meses !== null ? ((x.rValor - x.rCosto) / x.rCosto) * 100 / divisorMeses(meses) : null;
+                                const signo = (n) => n >= 0 ? '+' : '-';
+                                const dinero = (n) => Math.abs(n) < 0.005 ? '' : `${signo(n)}${fMoneda(Math.abs(n))}`;
+                                const conRitmo = (vista === 'mensual' || vista === 'sostenido') && mensual !== null;
+                                let texto, numero;
+                                if (conRitmo) { texto = `${signo(mensual)}${Math.abs(mensual).toFixed(2)}% /${meses.toFixed(1)}m`; numero = mensual; }
+                                else if (vista === 'ganancia' && x.costo > 0) { texto = `${signo(total)}${Math.abs(total).toFixed(1)}%`; numero = total; }
+                                else if (vista === 'plusvalia') { texto = dinero(x.plus); numero = x.plus; }
+                                else if (vista === 'peso') { texto = fMoneda(x.valor); numero = null; }
+                                else { texto = dinero(x.valor - x.costo); numero = x.valor - x.costo; }
+                                const color = vista === 'mensual' && mensual !== null ? colorRendimientoInversion(mensual, TOPE_RENDIMIENTO_MENSUAL)
+                                    : vista === 'sostenido' && mensual !== null ? colorRendimientoInversion(mensual * meses, TOPE_RENDIMIENTO_TOTAL)
+                                    : colorRendimientoInversion(total, TOPE_RENDIMIENTO_TOTAL);
+                                return { texto, color, colorTexto: numero === null ? '#aaa' : numero >= 0 ? '#4dd763' : '#ff5c5c' };
+                            }
+
                             function areasMapaMundo(empresas) {
                                 const areas = {};
                                 let total = 0;
                                 const sumar = (clave, nombre, d, f, extra) => {
-                                    const a = areas[clave] = areas[clave] || Object.assign({ clave, nombre, valor: 0, costo: 0, empresas: {} }, extra || {});
-                                    const valor = (d.real !== undefined ? d.real : d.monto) * f;
-                                    const costo = (d.esperado !== undefined ? d.esperado : d.monto) * f;
-                                    a.valor += valor; a.costo += costo;
-                                    const e = a.empresas[d.id] = a.empresas[d.id] || { id: d.id, nombre: (d.cat && d.cat.ticker) || d.nombre, fraccion: 0, valor: 0, costo: 0 };
-                                    e.fraccion += f; e.valor += valor; e.costo += costo;
+                                    const a = areas[clave] = areas[clave] || Object.assign(cifrasVaciasMapaMundo(), { clave, nombre, empresas: {} }, extra || {});
+                                    acumularCifrasMapaMundo(a, d, f);
+                                    const e = a.empresas[d.id] = a.empresas[d.id] || Object.assign(cifrasVaciasMapaMundo(), { id: d.id, nombre: (d.cat && d.cat.ticker) || d.nombre, fraccion: 0 });
+                                    e.fraccion += f;
+                                    acumularCifrasMapaMundo(e, d, f);
                                 };
                                 empresas.forEach(d => {
                                     total += d.real !== undefined ? d.real : d.monto;
@@ -15529,13 +15563,9 @@
                                 const pct = (v) => total > 0 ? v / total * 100 : 0;
                                 const txtPct = (v) => { const x = pct(v); return x > 0 && x < 0.1 ? '<0.1%' : `${x.toFixed(1)}%`; };
                                 // Los colores de los cuadros: verde si va ganando, rojo si va perdiendo, más fuerte mientras más
-                                const rendimiento = (a) => a.costo > 0 ? (a.valor - a.costo) / a.costo * 100 : 0;
-                                const colorDe = (a) => colorRendimientoInversion(rendimiento(a), TOPE_RENDIMIENTO_TOTAL);
-                                const ganancia = (a) => {
-                                    const g = a.valor - a.costo;
-                                    if (Math.abs(g) < 0.005) return '';
-                                    return `${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}`;
-                                };
+                                // (según la vista de arriba: total, por mes o sostenido)
+                                const colorDe = (a) => medidaMapaMundo(a).color;
+                                const ganancia = (a) => medidaMapaMundo(a).texto;
                                 const zonas = Object.keys(ZONAS_MAPA_MUNDO).map(z => areas['zona:' + z]).filter(Boolean);
                                 const sel = seleccionMapaMundo;
 
@@ -15576,17 +15606,15 @@
                                 let detalle = '';
                                 if (sel) {
                                     const a = areas[sel];
-                                    const gA = ganancia(a);
+                                    const mA = medidaMapaMundo(a), gA = mA.texto;
                                     const paises = a.tipo === 'zona' ? Object.values(areas).filter(x => x.tipo === 'pais' && x.zona === a.zona).sort((x, y) => y.valor - x.valor) : [];
                                     const emp = Object.values(a.empresas).sort((x, y) => y.valor - x.valor);
-                                    detalle = `<div class="mm-titulo"><button type="button" class="mm-volver" data-mapa="">‹</button>${escaparHtml(a.nombre)} · ${txtPct(a.valor)} <span class="mm-sub">${fMoneda(a.valor)}${gA ? ` <span style="color:${a.valor >= a.costo ? '#4dd763' : '#ff5c5c'}">${gA}</span>` : ''}</span></div>`
+                                    detalle = `<div class="mm-titulo"><button type="button" class="mm-volver" data-mapa="">‹</button>${escaparHtml(a.nombre)} · ${txtPct(a.valor)} <span class="mm-sub">${fMoneda(a.valor)}${gA ? ` <span style="color:${mA.colorTexto}">${gA}</span>` : ''}</span></div>`
                                         + (paises.length ? `<div class="mm-paises">${paises.map(x => `<button type="button" data-mapa="${x.clave}" style="background:${colorDe(x)}">${escaparHtml(x.nombre)} <b>${txtPct(x.valor)}</b></button>`).join('')}</div>` : '')
                                         + emp.map(e => {
-                                            const g = e.valor - e.costo;
-                                            const r = e.costo > 0 ? g / e.costo * 100 : 0;
-                                            const gTxt = e.costo > 0 ? `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : ''}${r.toFixed(1)}%</span> · ` : '';
-                                            return fila(sel, `${escaparHtml(e.nombre)} <span class="mm-sub">${e.fraccion >= 0.9995 ? 'toda' : Math.round(e.fraccion * 100) + '%'}</span>`, e.valor, gTxt,
-                                                colorRendimientoInversion(r, TOPE_RENDIMIENTO_TOTAL));
+                                            const m = medidaMapaMundo(e);
+                                            const gTxt = m.texto ? `<span style="color:${m.colorTexto}">${m.texto}</span> · ` : '';
+                                            return fila(sel, `${escaparHtml(e.nombre)} <span class="mm-sub">${e.fraccion >= 0.9995 ? 'toda' : Math.round(e.fraccion * 100) + '%'}</span>`, e.valor, gTxt, m.color);
                                         }).join('');
                                 }
 
@@ -15606,12 +15634,17 @@
                                 });
 
                                 if (totalEl) {
-                                    const valor = empresas.reduce((t, d) => t + (d.real !== undefined ? d.real : d.monto), 0);
-                                    const costo = empresas.reduce((t, d) => t + (d.esperado !== undefined ? d.esperado : d.monto), 0);
-                                    const g = valor - costo;
+                                    const todo = cifrasVaciasMapaMundo();
+                                    empresas.forEach(d => acumularCifrasMapaMundo(todo, d, 1));
+                                    const m = medidaMapaMundo(todo);
                                     const n = empresas.filter(d => !d.esCaja).length;
+                                    // En % Portafolio la cifra sería otra vez lo que vale: va la ganancia, como siempre
+                                    const g = todo.valor - todo.costo;
+                                    const enPeso = rendimientoTreemapInversiones === 'peso';
+                                    const cifraTxt = enPeso ? (Math.abs(g) < 0.005 ? '' : `${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}`) : m.texto;
+                                    const cifraColor = enPeso ? (g >= 0 ? '#4dd763' : '#ff5c5c') : m.colorTexto;
                                     totalEl.innerHTML = `<span style="color: #888; white-space: nowrap;">${n} ${n === 1 ? 'empresa' : 'empresas'}</span>
-                                        <strong style="color: #4dd763; white-space: nowrap;">${fMoneda(valor)} <span style="color: #888; font-weight: normal;">de ${fMoneda(costo)} ${monedaTreemapInversiones.toUpperCase()}</span>${Math.abs(g) >= 0.005 ? ` <span style="color: ${g >= 0 ? '#4dd763' : '#ff5c5c'}; font-weight: bold;">${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}</span>` : ''}</strong>`;
+                                        <strong style="color: #4dd763; white-space: nowrap;">${fMoneda(todo.valor)} <span style="color: #888; font-weight: normal;">de ${fMoneda(todo.costo)} ${monedaTreemapInversiones.toUpperCase()}</span>${cifraTxt ? ` <span style="color: ${cifraColor}; font-weight: bold;">${cifraTxt}</span>` : ''}</strong>`;
                                 }
                             }
 
