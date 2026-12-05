@@ -13853,6 +13853,7 @@
                             })();
                             // Lo tocado en el mapa del mundo: 'zona:Europa', 'pais:CN', 'fuera:...' o null (el resumen)
                             let seleccionMapaMundo = null;
+                            let vistaMapaMundo = null, animacionMapaMundo = 0;
                             let formaSectoresTreemap = (function () {
                                 try {
                                     if (localStorage.getItem('agrupacionTreemapInversiones') === 'agrupado') return 'empresas';
@@ -15371,6 +15372,69 @@
                                 return { areas, total };
                             }
 
+                            // Al elegir una zona o un país, el mapa se acerca a él; sin nada elegido, el mundo entero
+                            function cajaMapaMundo(svg, mapa, area) {
+                                const todo = [0, 0, mapa.ancho, mapa.alto];
+                                if (!area || area.tipo === 'fuera') return todo;
+                                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                                const juntar = (c) => { x0 = Math.min(x0, c[0]); y0 = Math.min(y0, c[1]); x1 = Math.max(x1, c[2]); y1 = Math.max(y1, c[3]); };
+                                if (area.tipo === 'zona') {
+                                    (area.zona === 'EMEA' ? ['Europa', 'Medio Oriente y África'] : [area.zona]).forEach(z => mapa.vistas && mapa.vistas[z] && juntar(mapa.vistas[z]));
+                                } else {
+                                    // Un país: su pedazo más grande y las islas cercanas (sin territorios lejanos, como la Guayana de Francia)
+                                    const p = mapa.paises.find(x => x.c === area.codigo);
+                                    if (p && !p.d) juntar([p.p[0] - 4, p.p[1] - 4, p.p[0] + 4, p.p[1] + 4]);
+                                    else if (p) {
+                                        const cajas = p.d.split('M').filter(Boolean).map(t => {
+                                            const n = t.match(/-?\d+(\.\d+)?/g).map(Number);
+                                            const c = [Infinity, Infinity, -Infinity, -Infinity];
+                                            for (let i = 0; i + 1 < n.length; i += 2) { c[0] = Math.min(c[0], n[i]); c[1] = Math.min(c[1], n[i + 1]); c[2] = Math.max(c[2], n[i]); c[3] = Math.max(c[3], n[i + 1]); }
+                                            return c;
+                                        }).filter(c => c[2] - c[0] < mapa.ancho * 0.6);
+                                        const tam = (c) => (c[2] - c[0]) * (c[3] - c[1]);
+                                        const mayor = cajas.sort((m, n) => tam(n) - tam(m))[0];
+                                        if (mayor) {
+                                            const r = Math.max(mayor[2] - mayor[0], mayor[3] - mayor[1], 20);
+                                            cajas.forEach(c => { if (c[0] < mayor[2] + r && c[2] > mayor[0] - r && c[1] < mayor[3] + r && c[3] > mayor[1] - r) juntar(c); });
+                                        }
+                                    }
+                                }
+                                if (!isFinite(x0)) return todo;
+                                // Una zona alta (Latinoamérica, Asia-Pacífico) hace el mapa más alto mientras está elegida
+                                const holgura = area.tipo === 'zona' ? 1.04 : 1.3;
+                                let w = Math.max((x1 - x0) * holgura, mapa.ancho * 0.18), h = (y1 - y0) * holgura;
+                                const relacion = Math.min(mapa.ancho / mapa.alto, Math.max(1.4, w / Math.max(h, 1)));
+                                if (w / h < relacion) w = h * relacion; else h = w / relacion;
+                                if (w >= mapa.ancho) return todo;
+                                const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+                                const x = Math.min(Math.max(cx - w / 2, 0), mapa.ancho - w);
+                                const y = h >= mapa.alto ? (mapa.alto - h) / 2 : Math.min(Math.max(cy - h / 2, 0), mapa.alto - h);
+                                return [x, y, w, h];
+                            }
+                            function animarVistaMapaMundo(svg, destino) {
+                                cancelAnimationFrame(animacionMapaMundo);
+                                const ancho = window.MAPA_MUNDO.ancho;
+                                const poner = (v) => {
+                                    vistaMapaMundo = v;
+                                    svg.setAttribute('viewBox', v.map(n => n.toFixed(1)).join(' '));
+                                    // Los puntos de los países chicos no crecen con el acercamiento
+                                    const r = (6 * v[2] / ancho).toFixed(2);
+                                    svg.querySelectorAll('circle').forEach(c => c.setAttribute('r', r));
+                                };
+                                const desde = vistaMapaMundo || destino;
+                                const quieto = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                                if (quieto || desde.every((n, i) => Math.abs(n - destino[i]) < 0.5)) { poner(destino); return; }
+                                const t0 = performance.now(), dura = 550;
+                                const paso = (t) => {
+                                    const k = Math.min(1, (t - t0) / dura);
+                                    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+                                    poner(desde.map((a, i) => a + (destino[i] - a) * e));
+                                    if (k < 1 && svg.isConnected) animacionMapaMundo = requestAnimationFrame(paso);
+                                };
+                                poner(desde);
+                                animacionMapaMundo = requestAnimationFrame(paso);
+                            }
+
                             function pintarMapaMundoInversiones(contenedor, totalEl, empresas) {
                                 const mapa = window.MAPA_MUNDO;
                                 const { areas, total } = areasMapaMundo(empresas);
@@ -15399,8 +15463,8 @@
                                     const borde = elegido ? '#fff' : ap ? 'rgba(255,255,255,0.7)' : '#0c0c0e';
                                     const ancho = elegido ? 1.6 : ap ? 1 : 0.5;
                                     const destino = ap ? 'pais:' + p.c : az ? az.clave : 'zona:' + p.z;
-                                    if (!p.d) return ap ? `<circle data-mapa="${destino}" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${relleno}" stroke="${borde}" stroke-width="${ancho + 0.6}"/>` : '';
-                                    return `<path data-mapa="${destino}" d="${p.d}" fill="${relleno}" stroke="${borde}" stroke-width="${ancho}"/>`;
+                                    if (!p.d) return ap ? `<circle data-mapa="${destino}" data-z="${p.z}" data-c="${p.c}" vector-effect="non-scaling-stroke" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${relleno}" stroke="${borde}" stroke-width="${ancho + 0.6}"/>` : '';
+                                    return `<path data-mapa="${destino}" data-z="${p.z}" data-c="${p.c}" vector-effect="non-scaling-stroke" d="${p.d}" fill="${relleno}" stroke="${borde}" stroke-width="${ancho}"/>`;
                                 }).join('');
 
                                 // Debajo del mapa, una tarjeta por zona y por lo que no cabe en él, como los cuadros: de más a menos
@@ -15435,6 +15499,8 @@
                                     <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg></div>
                                     <div class="mm-tarjetas">${tarjetas}</div>
                                     ${detalle ? `<div class="mm-detalle">${detalle}</div>` : ''}</div>`;
+                                const svgMapa = contenedor.querySelector('.mm-lienzo svg');
+                                animarVistaMapaMundo(svgMapa, cajaMapaMundo(svgMapa, mapa, sel ? areas[sel] : null));
                                 contenedor.querySelector('.mapa-mundo').addEventListener('click', (ev) => {
                                     const el = ev.target.closest('[data-mapa]');
                                     if (!el) return;
