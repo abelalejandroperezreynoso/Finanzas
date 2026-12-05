@@ -15537,7 +15537,7 @@
                                     const az = zonaPintada(p.z);
                                     const ap = areas['pais:' + p.c];
                                     const relleno = ap ? colorDe(ap) : az ? colorDe(az) : '#26262a';
-                                    const elegido = !!sel && (sel === 'pais:' + p.c || sel === 'zona:' + p.z || (sel === 'zona:EMEA' && az && az.clave === 'zona:EMEA'));
+                                    const elegido = !!sel && (sel === 'pais:' + p.c || sel === 'zona:' + p.z || (sel === 'zona:EMEA' && (p.z === 'Europa' || p.z === 'Medio Oriente y África')));
                                     const destino = ap ? 'pais:' + p.c : az ? az.clave : 'zona:' + p.z;
                                     const datos = `data-mapa="${destino}" data-z="${p.z}" data-c="${p.c}"`;
                                     if (!p.d) {
