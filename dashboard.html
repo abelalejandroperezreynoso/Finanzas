@@ -1425,25 +1425,21 @@
                 .mapa-mundo button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; width: auto; min-height: 0; height: auto; text-align: left; cursor: pointer; box-shadow: none; }
                 .mm-lienzo { position: relative; }
                 .mm-lienzo svg { width: 100%; display: block; }
-                .mapa-mundo .mm-etiqueta { position: absolute; transform: translate(-50%, -50%); background: rgba(10,10,12,0.78); border: 1px solid; border-radius: 6px;
-                    padding: 1px 4px; font-size: 8px; line-height: 1.15; text-align: center; white-space: nowrap; display: flex; flex-direction: column; align-items: center; }
-                .mm-etiqueta b { font-size: 10px; color: #fff; }
-                .mm-etiqueta .mm-gan { font-size: 8px; }
-                .mm-etiqueta .mm-nombre { color: #bbb; }
-                .mapa-mundo .mm-elegida { box-shadow: 0 0 0 1.5px #fff; }
-                .mm-fueras { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 2px 2px; }
-                .mapa-mundo .mm-fuera { background: #222226; border-radius: 8px; padding: 4px 8px; font-size: 11px; display: flex; gap: 6px; color: #bbb; }
-                .mm-fuera b { color: #fff; }
+                .mm-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; padding: 8px 0 2px; }
+                .mapa-mundo .mm-tarjeta { border-radius: 6px; padding: 6px 7px; display: flex; flex-direction: column; gap: 1px; color: #fff; min-width: 0; }
+                .mm-tarjeta .mm-nombre { font-size: 10.5px; opacity: 0.9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .mm-tarjeta b { font-size: 15px; }
+                .mm-tarjeta .mm-gan { font-size: 10px; opacity: 0.9; min-height: 12px; }
+                .mapa-mundo .mm-elegida { box-shadow: inset 0 0 0 2px #fff; }
                 .mm-detalle { padding: 8px 2px 4px; }
                 .mm-titulo { font-size: 13px; font-weight: 600; color: #fff; padding: 2px 0 6px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
                 .mm-sub { color: #888; font-weight: normal; font-size: 11px; }
                 .mapa-mundo .mm-volver { font-size: 18px; line-height: 1; color: #4dd763; padding-right: 4px; }
                 .mm-paises { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
-                .mapa-mundo .mm-paises button { background: #222226; border-radius: 8px; padding: 3px 8px; font-size: 11px; color: #bbb; }
-                .mm-paises b { color: #fff; }
+                .mapa-mundo .mm-paises button { background: #222226; border-radius: 8px; padding: 3px 8px; font-size: 11px; color: #fff; }
                 .mapa-mundo .mm-fila { position: relative; display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 6px 6px; font-size: 12px;
                     border-radius: 6px; overflow: hidden; margin-bottom: 3px; background: #18181b; }
-                .mm-barra { position: absolute; left: 0; top: 0; bottom: 0; opacity: 0.28; }
+                .mm-barra { position: absolute; left: 0; top: 0; bottom: 0; opacity: 0.55; }
                 .mm-fila-n, .mm-fila-v { position: relative; }
                 .mm-fila-v { color: #aaa; font-size: 11px; }
                 .mm-fila-v b { color: #fff; font-size: 12px; margin-left: 4px; }
@@ -15373,111 +15369,75 @@
                                 return { areas, total };
                             }
 
-                            // Las etiquetas que se enciman se separan: la que pesa menos se mueve hacia abajo (o hacia
-                            // arriba si ya no cabe) y hacia los lados lo justo para no salirse del mapa
-                            function acomodarEtiquetasMapaMundo(lienzo) {
-                                if (!lienzo) return;
-                                const caja = lienzo.getBoundingClientRect();
-                                const ets = Array.from(lienzo.querySelectorAll('.mm-etiqueta'))
-                                    .sort((a, b) => Number(b.dataset.peso) - Number(a.dataset.peso));
-                                const r = ets.map(el => {
-                                    const b = el.getBoundingClientRect();
-                                    return { el, x: b.left - caja.left, y: b.top - caja.top, w: b.width, h: b.height };
-                                });
-                                r.forEach(e => { e.x = Math.max(0, Math.min(caja.width - e.w, e.x)); });
-                                const choca = (a, b) => a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2;
-                                for (let i = 1; i < r.length; i++) {
-                                    for (let vuelta = 0; vuelta < 12; vuelta++) {
-                                        const otra = r.slice(0, i).find(o => choca(r[i], o));
-                                        if (!otra) break;
-                                        const abajo = otra.y + otra.h + 3;
-                                        if (abajo + r[i].h <= caja.height) r[i].y = abajo;
-                                        else r[i].y = Math.max(0, otra.y - r[i].h - 3);
-                                        if (choca(r[i], otra)) r[i].x = r[i].x + r[i].w / 2 < otra.x + otra.w / 2
-                                            ? Math.max(0, otra.x - r[i].w - 3) : Math.min(caja.width - r[i].w, otra.x + otra.w + 3);
-                                    }
-                                }
-                                r.forEach(e => { e.el.style.transform = 'none'; e.el.style.left = e.x + 'px'; e.el.style.top = e.y + 'px'; });
-                            }
-
                             function pintarMapaMundoInversiones(contenedor, totalEl, empresas) {
                                 const mapa = window.MAPA_MUNDO;
                                 const { areas, total } = areasMapaMundo(empresas);
                                 if (seleccionMapaMundo && !areas[seleccionMapaMundo]) seleccionMapaMundo = null;
                                 const pct = (v) => total > 0 ? v / total * 100 : 0;
                                 const txtPct = (v) => { const x = pct(v); return x > 0 && x < 0.1 ? '<0.1%' : `${x.toFixed(1)}%`; };
+                                // Los colores de los cuadros: verde si va ganando, rojo si va perdiendo, más fuerte mientras más
+                                const rendimiento = (a) => a.costo > 0 ? (a.valor - a.costo) / a.costo * 100 : 0;
+                                const colorDe = (a) => colorRendimientoInversion(rendimiento(a), TOPE_RENDIMIENTO_TOTAL);
                                 const ganancia = (a) => {
                                     const g = a.valor - a.costo;
                                     if (Math.abs(g) < 0.005) return '';
-                                    return `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}</span>`;
+                                    return `${g >= 0 ? '+' : '-'}${fMoneda(Math.abs(g))}`;
                                 };
                                 const zonas = Object.keys(ZONAS_MAPA_MUNDO).map(z => areas['zona:' + z]).filter(Boolean);
-                                const maxZona = Math.max(0.000001, ...zonas.map(a => a.valor));
-                                const maxPais = Math.max(0.000001, ...Object.values(areas).filter(a => a.tipo === 'pais').map(a => a.valor));
                                 const sel = seleccionMapaMundo;
-                                const zonaSel = sel && areas[sel] ? areas[sel].zona : null;
 
+                                // EMEA no tiene países propios: sus colores van en Europa y en Medio Oriente y África cuando
+                                // éstas no tienen nada suyo
+                                const zonaPintada = (z) => areas['zona:' + z] || ((z === 'Europa' || z === 'Medio Oriente y África') ? areas['zona:EMEA'] : null);
                                 const formas = mapa.paises.map(p => {
-                                    const az = areas['zona:' + p.z];
+                                    const az = zonaPintada(p.z);
                                     const ap = areas['pais:' + p.c];
-                                    const color = ZONAS_MAPA_MUNDO[p.z].color;
-                                    // La zona, más fuerte mientras más pesa; el país con dato propio, más fuerte todavía
-                                    const op = ap ? 0.75 + 0.25 * Math.sqrt(ap.valor / maxPais)
-                                        : az ? 0.3 + 0.4 * Math.sqrt(az.valor / maxZona) : 0;
-                                    const relleno = op > 0 ? color : '#2a2a2e';
-                                    const elegido = !!sel && (sel === 'pais:' + p.c || sel === 'zona:' + p.z);
-                                    const borde = elegido ? '#fff' : ap ? 'rgba(255,255,255,0.55)' : '#101012';
-                                    const ancho = elegido ? 1.6 : ap ? 0.9 : 0.5;
-                                    const destino = ap ? 'pais:' + p.c : 'zona:' + p.z;
-                                    if (!p.d) return ap ? `<circle data-mapa="${destino}" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${color}" stroke="${borde}" stroke-width="${ancho + 0.6}"/>` : '';
-                                    return `<path data-mapa="${destino}" d="${p.d}" fill="${relleno}" fill-opacity="${op > 0 ? op.toFixed(2) : 1}" stroke="${borde}" stroke-width="${ancho}"/>`;
+                                    const relleno = ap ? colorDe(ap) : az ? colorDe(az) : '#26262a';
+                                    const elegido = !!sel && (sel === 'pais:' + p.c || sel === 'zona:' + p.z || (sel === 'zona:EMEA' && az && az.clave === 'zona:EMEA'));
+                                    const borde = elegido ? '#fff' : ap ? 'rgba(255,255,255,0.7)' : '#0c0c0e';
+                                    const ancho = elegido ? 1.6 : ap ? 1 : 0.5;
+                                    const destino = ap ? 'pais:' + p.c : az ? az.clave : 'zona:' + p.z;
+                                    if (!p.d) return ap ? `<circle data-mapa="${destino}" cx="${p.p[0]}" cy="${p.p[1]}" r="6" fill="${relleno}" stroke="${borde}" stroke-width="${ancho + 0.6}"/>` : '';
+                                    return `<path data-mapa="${destino}" d="${p.d}" fill="${relleno}" stroke="${borde}" stroke-width="${ancho}"/>`;
                                 }).join('');
 
-                                // Las de menos de medio punto no llevan etiqueta (siguen en la lista de abajo)
-                                const etiquetas = zonas.filter(a => pct(a.valor) >= 0.5 || sel === a.clave).map(a => {
-                                    const z = ZONAS_MAPA_MUNDO[a.zona];
-                                    const elegida = sel === a.clave;
-                                    return `<button type="button" class="mm-etiqueta${elegida ? ' mm-elegida' : ''}" data-mapa="${a.clave}" data-peso="${a.valor}" style="left:${z.x / mapa.ancho * 100}%;top:${z.y / mapa.alto * 100}%;border-color:${z.color}">
-                                        <span class="mm-nombre">${escaparHtml(z.corto || a.nombre)}</span><span><b>${txtPct(a.valor)}</b>${ganancia(a) ? ` <span class="mm-gan">${ganancia(a)}</span>` : ''}</span></button>`;
+                                // Debajo del mapa, una tarjeta por zona y por lo que no cabe en él, como los cuadros: de más a menos
+                                const fuera = Object.values(areas).filter(a => a.tipo === 'fuera');
+                                const tarjetas = zonas.concat(fuera).sort((a, b) => b.valor - a.valor).map(a => {
+                                    const nombre = a.zona && ZONAS_MAPA_MUNDO[a.zona].corto || a.nombre;
+                                    return `<button type="button" class="mm-tarjeta${sel === a.clave ? ' mm-elegida' : ''}" data-mapa="${a.clave}" style="background:${colorDe(a)}">
+                                        <span class="mm-nombre">${escaparHtml(nombre)}</span><b>${txtPct(a.valor)}</b><span class="mm-gan">${ganancia(a)}</span></button>`;
                                 }).join('');
 
-                                const fuera = Object.values(areas).filter(a => a.tipo === 'fuera').sort((a, b) => b.valor - a.valor);
-                                const renglonesFuera = fuera.map(a => `<button type="button" class="mm-fuera${sel === a.clave ? ' mm-elegida' : ''}" data-mapa="${a.clave}">
-                                    <span>${escaparHtml(a.nombre)}</span><b>${txtPct(a.valor)}</b></button>`).join('');
-
-                                // Abajo: sin nada tocado, todas las zonas y renglones de más a menos; tocado algo, sus países y sus empresas
-                                let detalle;
                                 const fila = (clave, nombre, v, extra, color) => `<button type="button" class="mm-fila" data-mapa="${clave}">
-                                    <span class="mm-barra" style="width:${Math.min(100, pct(v)).toFixed(1)}%;background:${color || '#555'}"></span>
+                                    <span class="mm-barra" style="width:${Math.min(100, pct(v)).toFixed(1)}%;background:${color}"></span>
                                     <span class="mm-fila-n">${nombre}</span><span class="mm-fila-v">${extra}<b>${txtPct(v)}</b></span></button>`;
-                                if (!sel) {
-                                    const todas = zonas.concat(fuera).sort((a, b) => b.valor - a.valor);
-                                    detalle = `<div class="mm-titulo">De dónde salen tus ventas</div>` + todas.map(a => fila(a.clave, escaparHtml(a.nombre),
-                                        a.valor, '', a.zona ? ZONAS_MAPA_MUNDO[a.zona].color : '#666')).join('');
-                                } else {
+                                let detalle = '';
+                                if (sel) {
                                     const a = areas[sel];
-                                    const color = a.zona ? ZONAS_MAPA_MUNDO[a.zona].color : '#666';
+                                    const gA = ganancia(a);
                                     const paises = a.tipo === 'zona' ? Object.values(areas).filter(x => x.tipo === 'pais' && x.zona === a.zona).sort((x, y) => y.valor - x.valor) : [];
                                     const emp = Object.values(a.empresas).sort((x, y) => y.valor - x.valor);
-                                    detalle = `<div class="mm-titulo"><button type="button" class="mm-volver" data-mapa="">‹</button>${escaparHtml(a.nombre)} · ${txtPct(a.valor)} <span class="mm-sub">${fMoneda(a.valor)} ${ganancia(a)}</span></div>`
-                                        + (paises.length ? `<div class="mm-paises">${paises.map(x => `<button type="button" data-mapa="${x.clave}">${escaparHtml(x.nombre)} <b>${txtPct(x.valor)}</b></button>`).join('')}</div>` : '')
+                                    detalle = `<div class="mm-titulo"><button type="button" class="mm-volver" data-mapa="">‹</button>${escaparHtml(a.nombre)} · ${txtPct(a.valor)} <span class="mm-sub">${fMoneda(a.valor)}${gA ? ` <span style="color:${a.valor >= a.costo ? '#4dd763' : '#ff5c5c'}">${gA}</span>` : ''}</span></div>`
+                                        + (paises.length ? `<div class="mm-paises">${paises.map(x => `<button type="button" data-mapa="${x.clave}" style="background:${colorDe(x)}">${escaparHtml(x.nombre)} <b>${txtPct(x.valor)}</b></button>`).join('')}</div>` : '')
                                         + emp.map(e => {
                                             const g = e.valor - e.costo;
-                                            const gTxt = e.costo > 0 ? `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : ''}${(g / e.costo * 100).toFixed(1)}%</span> · ` : '';
-                                            return fila(sel, `${escaparHtml(e.nombre)} <span class="mm-sub">${e.fraccion >= 0.9995 ? 'toda' : Math.round(e.fraccion * 100) + '%'}</span>`, e.valor, gTxt, color);
+                                            const r = e.costo > 0 ? g / e.costo * 100 : 0;
+                                            const gTxt = e.costo > 0 ? `<span style="color:${g >= 0 ? '#4dd763' : '#ff5c5c'}">${g >= 0 ? '+' : ''}${r.toFixed(1)}%</span> · ` : '';
+                                            return fila(sel, `${escaparHtml(e.nombre)} <span class="mm-sub">${e.fraccion >= 0.9995 ? 'toda' : Math.round(e.fraccion * 100) + '%'}</span>`, e.valor, gTxt,
+                                                colorRendimientoInversion(r, TOPE_RENDIMIENTO_TOTAL));
                                         }).join('');
                                 }
 
                                 contenedor.innerHTML = `<div class="mapa-mundo">
-                                    <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg>${etiquetas}</div>
-                                    ${renglonesFuera ? `<div class="mm-fueras">${renglonesFuera}</div>` : ''}
-                                    <div class="mm-detalle">${detalle}</div></div>`;
-                                acomodarEtiquetasMapaMundo(contenedor.querySelector('.mm-lienzo'));
+                                    <div class="mm-lienzo"><svg viewBox="0 0 ${mapa.ancho} ${mapa.alto}" preserveAspectRatio="xMidYMid meet">${formas}</svg></div>
+                                    <div class="mm-tarjetas">${tarjetas}</div>
+                                    ${detalle ? `<div class="mm-detalle">${detalle}</div>` : ''}</div>`;
                                 contenedor.querySelector('.mapa-mundo').addEventListener('click', (ev) => {
                                     const el = ev.target.closest('[data-mapa]');
                                     if (!el) return;
                                     const clave = el.getAttribute('data-mapa');
-                                    seleccionMapaMundo = !clave || clave === seleccionMapaMundo ? null : clave;
+                                    seleccionMapaMundo = !clave || clave === seleccionMapaMundo || !areas[clave] ? null : clave;
                                     pintarMapaMundoInversiones(contenedor, totalEl, empresas);
                                 });
 
