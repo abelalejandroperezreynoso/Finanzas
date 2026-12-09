@@ -2350,6 +2350,7 @@
     <h3 id="tituloCurvaPrincipal" style="font-size: 0.9em; color: #ffffff; margin: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Lo que sale sin pérdida</h3>
     <span id="cifraCurvaPrincipal" style="font-size: 0.9em; font-weight: bold; color: #4dd763; text-align: right; white-space: nowrap;"></span>
     </div>
+    <div id="desgloseCurvaPrincipal" style="display: none; font-size: 0.75em; color: #8e8e93; text-align: right; margin: -2px 0 5px 0; white-space: nowrap;"></div>
 
     <div id="cajaCurvaPrincipal" style="position: relative; height: 140px; padding: 0; margin: 0; width: 100%; box-sizing: border-box;">
     <canvas id="graficoCurvaPrincipal" style="width: 100% !important; height: 100% !important; display: block; touch-action: none;"></canvas>
@@ -4083,7 +4084,7 @@
                                         principal: {
                                             lienzo: 'graficoCurvaPrincipal', caja: 'cajaCurvaPrincipal',
                                             pie: 'pieCurvaPrincipal', cifra: 'cifraCurvaPrincipal', titulo: 'tituloCurvaPrincipal',
-                                            leyenda: 'leyendaCurvaPrincipal',
+                                            leyenda: 'leyendaCurvaPrincipal', desglose: 'desgloseCurvaPrincipal',
                                             // Lo que se está mirando y con qué se dibujó: mientras no cambie
                                             // ninguna de las dos cosas, la curva ya pintada sirve.
                                             ambito: null, entradas: null, chart: null
@@ -4254,6 +4255,10 @@
                                         // llevaban además, por día, lo que costaban esas compras y cuántas eran,
                                         // pero eso sólo lo leía el pie de la tarjeta, que ya no está.
                                         const dias = [], ganancias = [], costos = [];
+                                        // En pesos, la parte de la ganancia que es de las acciones: la que se ve
+                                        // en dólares (mismas compras, mismo corte) al tipo de cambio de ese día.
+                                        // Lo demás es del dólar.
+                                        const deAcciones = [];
                                         let iMov = 0;
 
                                         const hoy = new Date(); hoy.setHours(12, 0, 0, 0);
@@ -4290,6 +4295,8 @@
                                             // comparar dos días con dos dedos: lo accesible contra el costo de las
                                             // compras que salen sin pérdida, el total contra todo lo vivo.
                                             let costoAccesible = 0, costoVivoUsd = 0;
+                                            // La ganancia en dólares de las compras que salen sin pérdida en dólares
+                                            let gananciaUsd = 0;
 
                                             cats.forEach(c => {
                                                 const lista = lotes[String(c.id)];
@@ -4303,6 +4310,7 @@
                                                 // pérdida, así que corta la cuenta y no suma. Cuáles son y cuánto
                                                 // les falta lo dice el avance del histórico, en Configuración.
                                                 let cortada = cierre.valor === null;
+                                                let cortadaUsd = cortada;
 
                                                 for (const lote of lista) {
                                                     // Una compra ya vendida del todo no estorba: no hay nada suyo
@@ -4324,10 +4332,19 @@
                                                     if (todo) {
                                                         const parte = lote.compradas > 0 ? lote.vivas / lote.compradas : 1;
                                                         costoVivoUsd += lote.costoUsd * parte * peso;
+                                                        gananciaUsd += (lote.vivas * cierre.valor - lote.costoUsd * parte) * peso;
                                                         rendimiento += (enPesos
                                                             ? valor - costo
                                                             : lote.vivas * cierre.valor - lote.costoUsd * parte) * peso;
                                                         continue;
+                                                    }
+
+                                                    // El corte en dólares, aparte: en pesos puede seguir más allá
+                                                    if (enPesos && !cortadaUsd) {
+                                                        const vUsd = lote.vivas * cierre.valor;
+                                                        const kUsd = lote.costoUsd * (lote.compradas > 0 ? lote.vivas / lote.compradas : 1);
+                                                        if (vUsd < kUsd * (1 - tolerancia / 100)) cortadaUsd = true;
+                                                        else gananciaUsd += (vUsd - kUsd) * peso;
                                                     }
 
                                                     if (cortada) continue;
@@ -4357,6 +4374,7 @@
                                                 // moneda con el suyo.
                                                 ganancias.push((todo ? rendimiento : ganancia) + (enPesos ? realizadoMxn : realizadoUsd));
                                                 costos.push(todo ? (enPesos ? costoVivo : costoVivoUsd) : costoAccesible);
+                                                if (enPesos) deAcciones.push((gananciaUsd + realizadoUsd) * cambio);
                                             }
 
                                             cursor.setDate(cursor.getDate() + 1);
@@ -4381,7 +4399,7 @@
                                             marcas.push({ indice: i, tipo });
                                         });
 
-                                        return { dias, ganancias, costos, enPesos, todo, marcas };
+                                        return { dias, ganancias, costos, enPesos, todo, marcas, ...(enPesos ? { deAcciones } : {}) };
                                     }
 
                                     // El botón de los ajustes: guarda la clave, dispara la traída y va
@@ -6846,6 +6864,7 @@
                                     }
 
                                     function pintarCurva(destino, ambito, periodo) {
+                                        if (destino.desglose) { const d = document.getElementById(destino.desglose); if (d) { d.style.display = 'none'; d.textContent = ''; } }
                                         if (ambito && ambito.vista === 'finanzas') { pintarCurvaFinanzas(destino, ambito, periodo); return; }
                                         const lienzo = document.getElementById(destino.lienzo);
                                         const caja = document.getElementById(destino.caja);
@@ -6853,6 +6872,9 @@
                                         const cifraEl = document.getElementById(destino.cifra);
                                         const tituloEl = document.getElementById(destino.titulo);
                                         if (!lienzo || !pie) return;
+                                        // En pesos, debajo de la cifra: cuánto es de las acciones y cuánto del dólar
+                                        const desgloseEl = destino.desglose ? document.getElementById(destino.desglose) : null;
+                                        if (desgloseEl) { desgloseEl.style.display = 'none'; desgloseEl.textContent = ''; }
 
                                         // El título dice de qué es la curva. Dentro de una capa del mapa es de esa
                                         // cuenta, de ese sector o de esa empresa, y sin decirlo se leería como si
@@ -6927,6 +6949,16 @@
                                         const valores = serie.ganancias;
                                         const textoPct = (v) => `${v < 0 ? '' : '+'}${v.toFixed(2)}%`;
 
+                                        // Acciones (lo de dólares al tipo de cambio de hoy) + Dólar = la cifra en pesos
+                                        const conDesglose = !!desgloseEl && serie.enPesos && !serie.relativo && !serie.intradia
+                                            && Array.isArray(serie.deAcciones) && serie.deAcciones.length === valores.length;
+                                        const conSigno = (v) => `${v < -0.005 ? '−' : '+'}${fMoneda(Math.abs(v))}`;
+                                        const escribirDesglose = (acciones, total) => {
+                                            if (!conDesglose) return;
+                                            desgloseEl.style.display = 'block';
+                                            desgloseEl.textContent = `Acciones ${conSigno(acciones)} · Dólar ${conSigno(total - acciones)}`;
+                                        };
+
                                         // Con curva dibujada la tarjeta no lleva pie. Ahí fueron cayendo las
                                         // explicaciones —desde cuándo va la línea, qué parte del portafolio
                                         // cuenta, cuántas compras salían sin pérdida, qué le faltaba al
@@ -6962,6 +6994,7 @@
                                                 const pct = base > 0.005 ? ` (${ganancia < 0 ? '' : '+'}${((ganancia / base) * 100).toFixed(serie.relativo ? 2 : 1)}%)` : '';
                                                 cifraEl.textContent = `${ganancia < -0.005 ? '' : '+'}${fMoneda(ganancia)}${(serie.dolar || serie.relativo) ? pct : ` ${simbolo}`}`;
                                             }
+                                            if (conDesglose) escribirDesglose(serie.deAcciones[i], ganancia);
 
                                             if (!tituloEl) return;
                                             // El dólar dice siempre a cuánto estaba, que es lo primero que se busca
@@ -6990,6 +7023,7 @@
                                                 cifraEl.style.color = cambio > 0.005 ? VERDE_CURVA : cambio < -0.005 ? '#ff5c5c' : '#777';
                                                 cifraEl.textContent = `${cambio < -0.005 ? '' : '+'}${fMoneda(cambio)}${pct !== null ? ` (${textoPct(pct)})` : ''}`;
                                             }
+                                            if (conDesglose) escribirDesglose(serie.deAcciones[b] - serie.deAcciones[a], valores[b] - valores[a]);
                                             // En varios días, dos fechas (con la hora no cabía junto a la cifra)
                                             if (tituloEl && serie.rango && serie.fechas[a] !== serie.fechas[b]) { tituloEl.textContent = `${cuandoDelDia(serie.fechas[a])} – ${cuandoDelDia(serie.fechas[b])}`; return; }
                                             if (tituloEl && serie.intradia) { tituloEl.textContent = `${serie.dias[a]} – ${serie.dias[b]}`; return; }
