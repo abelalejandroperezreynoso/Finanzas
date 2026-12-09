@@ -4283,10 +4283,8 @@
                                             const cambio = (enMomento && momento.tc > 0) ? momento.tc
                                                 : (esHoy && globalUsdToMxn > 0) ? globalUsdToMxn : (tc.valor || globalUsdToMxn || 1);
 
-                                            // Lo accesible se decide en pesos, como la ficha y el mapa: la pregunta
-                                            // es cuánto puedo sacar sin perder, y sacar es sacar pesos, así que el
-                                            // tipo de cambio al que compraste cuenta. Para leerlo en dólares hay que
-                                            // deshacer esa conversión al final, no aplicarla.
+                                            // Lo accesible se decide en la moneda que se mira, como el mapa: en pesos
+                                            // cuenta el tipo de cambio al que compraste; en dólares no entra.
                                             let ganancia = 0, costoVivo = 0, rendimiento = 0;
                                             // Lo que costó lo que se está contando, para dar el porcentaje al
                                             // comparar dos días con dos dedos: lo accesible contra el costo de las
@@ -4334,10 +4332,15 @@
 
                                                     if (cortada) continue;
 
-                                                    if (valor < costo * (1 - tolerancia / 100)) { cortada = true; continue; }
+                                                    // Cada moneda con su costo: en dólares el tipo de cambio no
+                                                    // decide si una compra sale sin pérdida.
+                                                    const v = enPesos ? valor : lote.vivas * cierre.valor;
+                                                    const k = enPesos ? costo
+                                                        : lote.costoUsd * (lote.compradas > 0 ? lote.vivas / lote.compradas : 1);
+                                                    if (v < k * (1 - tolerancia / 100)) { cortada = true; continue; }
 
-                                                    ganancia += (valor - costo) * peso;
-                                                    costoAccesible += costo * peso;
+                                                    ganancia += (v - k) * peso;
+                                                    costoAccesible += k * peso;
                                                 }
                                             });
 
@@ -4349,14 +4352,11 @@
                                             // fechas separadas por semanas como si fueran días seguidos. En esos
                                             // días la curva se queda en lo ya realizado.
                                             if (dentroDelPeriodo) {
-                                                const factor = enPesos ? 1 : 1 / cambio;
                                                 dias.push(dia);
-                                                // Lo realizado es dinero en mano: suma en las dos vistas. En lo
-                                                // accesible entra en pesos, como todo lo demás, y se deshace al final.
-                                                ganancias.push(todo
-                                                    ? rendimiento + (enPesos ? realizadoMxn : realizadoUsd)
-                                                    : (ganancia + realizadoMxn) * factor);
-                                                costos.push(todo ? (enPesos ? costoVivo : costoVivoUsd) : costoAccesible * factor);
+                                                // Lo realizado es dinero en mano: suma en las dos vistas, cada
+                                                // moneda con el suyo.
+                                                ganancias.push((todo ? rendimiento : ganancia) + (enPesos ? realizadoMxn : realizadoUsd));
+                                                costos.push(todo ? (enPesos ? costoVivo : costoVivoUsd) : costoAccesible);
                                             }
 
                                             cursor.setDate(cursor.getDate() + 1);
@@ -13780,14 +13780,14 @@
                             // Dentro de un sector o subsector cada empresa pesa la parte que le toca (pesoDe),
                             // igual que en la curva de arriba: contarla entera podía poner la estrella en un nivel
                             // que no es el que más deja en lo que se ve.
-                            function mejorToleranciaTreemap(cats, pesoDe) {
+                            function mejorToleranciaTreemap(cats, pesoDe, moneda = monedaTreemapInversiones) {
                                 let mejor = null;
                                 TOLERANCIAS_TREEMAP_INVERSIONES.forEach(t => {
                                     let ganancia = 0, perdida = 0, vendido = 0;
                                     cats.forEach(cat => {
                                         const peso = pesoDe ? pesoDe(cat) : 1;
                                         if (!(peso > 0)) return;
-                                        lotesAccesiblesTreemap(cat, t).forEach(l => {
+                                        lotesAccesiblesTreemap(cat, t, moneda).forEach(l => {
                                             ganancia += (l.valor - l.costo) * peso;
                                             vendido += l.valor * peso;
                                             if (l.valor < l.costo) perdida += (l.costo - l.valor) * peso;
@@ -15078,11 +15078,12 @@
                             // por orden de compra. Es el mismo recorrido con el que la ficha de la categoría
                             // calcula su "Total accesible", y de ahí sale el mismo número.
                             //
-                            // Y se mide en pesos, también como la ficha. En el mapa normal el rendimiento va en
-                            // dólares a propósito, para que el tipo de cambio no se cuele en lo que hizo la
-                            // empresa; aquí la pregunta es otra —cuánto puedo sacar sin perder— y sacar es sacar
-                            // pesos, así que el tipo de cambio al que compraste sí cuenta.
-                            function lotesAccesiblesTreemap(cat, tolerancia = toleranciaTreemapInversiones) {
+                            // Cada moneda decide con su propio costo. En pesos, como la ficha: sacar es sacar
+                            // pesos, así que el tipo de cambio al que compraste cuenta. En dólares el tipo de
+                            // cambio no entra: una compra sale sin pérdida si vale más dólares de los que costó.
+                            // costo y valor vuelven en la moneda pedida.
+                            function lotesAccesiblesTreemap(cat, tolerancia = toleranciaTreemapInversiones, moneda = monedaTreemapInversiones) {
+                                const enPesos = moneda === 'mxn';
                                 const precio = cat.ticker ? cachePreciosMercado[cat.ticker] : null;
                                 if (!precio) return [];
 
@@ -15099,11 +15100,9 @@
                                     // Una compra ya vendida del todo no estorba: no hay nada suyo que sacar
                                     if (!(vivas > 0.00001)) continue;
 
-                                    const costoLote = (window.costoMxnLoteMap && window.costoMxnLoteMap[u.id] !== undefined)
-                                        ? window.costoMxnLoteMap[u.id]
-                                        : Math.abs(parseFloat(u.monto) || 0);
+                                    const costoLote = enPesos ? costoMxnDeLote(u) : costoUsdDeLote(u);
                                     const costo = compradas > 0 ? costoLote * (vivas / compradas) : costoLote;
-                                    const valor = vivas * precio * (globalUsdToMxn || 1);
+                                    const valor = vivas * precio * (enPesos ? (globalUsdToMxn || 1) : 1);
 
                                     // Corta en la primera compra que pierda más de lo tolerado (0% en "Accesible")
                                     if (valor < costo * (1 - tolerancia / 100)) break;
@@ -15113,19 +15112,11 @@
                                 return accesibles;
                             }
 
-                            // Lo accesible se calcula en pesos, así que para leerlo en dólares hay que deshacer
-                            // la conversión, no aplicarla: es al revés que en el mapa normal.
-                            function factorAccesibleTreemap() {
-                                return monedaTreemapInversiones === 'mxn' ? 1 : (1 / (globalUsdToMxn || 1));
-                            }
-
                             // La capa de empresas cuando se mira lo accesible: cada recuadro vale lo que sacarías
                             // de esa empresa y se llena hasta lo que pusiste, de modo que la franja de arriba es
                             // justo la ganancia que te llevarías. Ninguno sale en rojo, y no es un adorno: lo que
                             // saldría en rojo es precisamente lo que no está accesible.
                             function datosAccesiblesTreemap() {
-                                const factor = factorAccesibleTreemap();
-
                                 return datosCategorias
                                     .filter(cat => cat.tipo === 'inversion')
                                     .map(cat => {
@@ -15133,8 +15124,8 @@
                                         if (lotes.length === 0) return null;
 
                                         const costoBase = lotes.reduce((acc, l) => acc + l.costo, 0);
-                                        const costo = costoBase * factor;
-                                        const valor = lotes.reduce((acc, l) => acc + l.valor, 0) * factor;
+                                        const costo = costoBase;
+                                        const valor = lotes.reduce((acc, l) => acc + l.valor, 0);
 
                                         // La antigüedad de lo accesible no es la de la empresa entera: aquí sólo
                                         // entran las compras que salen sin pérdida, así que se pondera con las
@@ -15166,7 +15157,6 @@
 
                             // Y la capa de compras: las mismas que la de arriba acaba de sumar, una por recuadro
                             function datosAccesiblesEmpresaTreemap(cat) {
-                                const factor = factorAccesibleTreemap();
                                 const vistos = {};
 
                                 return lotesAccesiblesTreemap(cat).map(({ registro, costo, valor }) => {
@@ -15179,9 +15169,9 @@
                                         cat: cat,
                                         nombre: nombre,
                                         esLote: true,
-                                        monto: Math.max(costo, valor) * factor,
-                                        real: valor * factor,
-                                        esperado: costo * factor
+                                        monto: Math.max(costo, valor),
+                                        real: valor,
+                                        esperado: costo
                                     };
 
                                     const meses = mesesDesdeTreemap(registro.fecha);
@@ -24560,13 +24550,13 @@
                                 r.peores = conPct.slice().sort((x, y) => x.pct - y.pct).slice(0, 3).filter(p => p.pct < 0);
                                 // Lo que se puede sacar sin vender en pérdida, y el nivel de pérdida que más deja
                                 const cats = posiciones.map(p => p.cat);
-                                r.accesibleMxn = cats.reduce((s2, c) => s2 + lotesAccesiblesTreemap(c, 0).reduce((a2, l) => a2 + l.valor, 0), 0);
-                                r.mejorNivel = mejorToleranciaTreemap(cats);
+                                r.accesibleMxn = cats.reduce((s2, c) => s2 + lotesAccesiblesTreemap(c, 0, 'mxn').reduce((a2, l) => a2 + l.valor, 0), 0);
+                                r.mejorNivel = mejorToleranciaTreemap(cats, null, 'mxn');
                                 // Lo que se sacaría en el nivel con estrella, y la ganancia neta que deja
                                 r.optimoMxn = 0;
                                 r.optimoGananciaMxn = 0;
                                 if (r.mejorNivel !== null) {
-                                    cats.forEach(c => lotesAccesiblesTreemap(c, r.mejorNivel).forEach(l => {
+                                    cats.forEach(c => lotesAccesiblesTreemap(c, r.mejorNivel, 'mxn').forEach(l => {
                                         r.optimoMxn += l.valor;
                                         r.optimoGananciaMxn += l.valor - l.costo;
                                     }));
