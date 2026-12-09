@@ -13776,15 +13776,23 @@
                             // el que vende más dinero, que es sacar más sin costar nada (si todas las compras
                             // ganan, la estrella cae en Todo); y si venden exactamente lo mismo, el nivel más
                             // bajo. Si lo mejor es no vender nada, no hay estrella: ningún nivel deja ganancia.
-                            function mejorToleranciaTreemap(cats) {
+                            //
+                            // Dentro de un sector o subsector cada empresa pesa la parte que le toca (pesoDe),
+                            // igual que en la curva de arriba: contarla entera podía poner la estrella en un nivel
+                            // que no es el que más deja en lo que se ve.
+                            function mejorToleranciaTreemap(cats, pesoDe) {
                                 let mejor = null;
                                 TOLERANCIAS_TREEMAP_INVERSIONES.forEach(t => {
                                     let ganancia = 0, perdida = 0, vendido = 0;
-                                    cats.forEach(cat => lotesAccesiblesTreemap(cat, t).forEach(l => {
-                                        ganancia += l.valor - l.costo;
-                                        vendido += l.valor;
-                                        if (l.valor < l.costo) perdida += l.costo - l.valor;
-                                    }));
+                                    cats.forEach(cat => {
+                                        const peso = pesoDe ? pesoDe(cat) : 1;
+                                        if (!(peso > 0)) return;
+                                        lotesAccesiblesTreemap(cat, t).forEach(l => {
+                                            ganancia += (l.valor - l.costo) * peso;
+                                            vendido += l.valor * peso;
+                                            if (l.valor < l.costo) perdida += (l.costo - l.valor) * peso;
+                                        });
+                                    });
                                     const nivel = { t, ganancia, perdida, vendido };
                                     const mayor = (x, y) => x > y + 0.005;
                                     const igual = (x, y) => Math.abs(x - y) <= 0.005;
@@ -16821,7 +16829,13 @@
                                                     const k = sectorIndustriaTreemap({ cat: c });
                                                     return k.sector === sectorGicsAbierto && (!industriaGicsAbierta || k.industria === industriaGicsAbierta);
                                                 })()));
-                                            const mejor = mejorToleranciaTreemap(catsDelNivel);
+                                            // La misma parte por empresa que la curva (serieHistoricaAccesible)
+                                            const subDelNivel = !subsectorAbierto ? undefined
+                                                : subsectorAbierto === SUBSECTOR_SIN_PROPIO_TREEMAP ? null : subsectorAbierto;
+                                            const mejor = mejorToleranciaTreemap(catsDelNivel, sectorAbierto ? (c => {
+                                                const div = divisionesDeCategoriaTreemap(c);
+                                                return div ? div.fraccion(sectorAbierto, subDelNivel) : 1;
+                                            }) : null);
                                             return TOLERANCIAS_TREEMAP_INVERSIONES.map(t =>
                                                 [String(t), etiquetaToleranciaTreemap(t) + (t === mejor ? '  \u2605\uFE0E' : '')]);
                                         })(),
