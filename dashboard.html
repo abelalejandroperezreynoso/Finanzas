@@ -17197,7 +17197,8 @@
                                     : !conSectores ? ['nombre']
                                     : industriaGicsAbierta ? ['nombre']
                                     : sectorGicsAbierto ? ['industriaMapa', 'nombre']
-                                    : ['sectorMapa', 'industriaMapa', 'nombre'];
+                                    // En el mapa entero, sólo los sectores; las industrias, al entrar en uno
+                                    : ['sectorMapa', 'nombre'];
                                 if (conSectores) {
                                     datos = datos.map(d => {
                                         const k = sectorIndustriaTreemap(d);
