@@ -14873,6 +14873,16 @@
                                 return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
 
+                            // "Plusvalía": de -5% a +5% gris oscuro; de ahí recorre la escala hasta saturar en ±20%
+                            const ZONA_NEUTRA_PLUSVALIA = 5;
+                            const TOPE_RENDIMIENTO_PLUSVALIA = 20;
+                            function colorPlusvaliaInversion(porcentaje) {
+                                const abs = Math.abs(porcentaje || 0);
+                                if (abs <= ZONA_NEUTRA_PLUSVALIA) return colorRendimientoInversion(0, 1);
+                                const tope = TOPE_RENDIMIENTO_PLUSVALIA - ZONA_NEUTRA_PLUSVALIA;
+                                return colorRendimientoInversion(Math.sign(porcentaje) * (abs - ZONA_NEUTRA_PLUSVALIA), tope);
+                            }
+
                             // Qué parte del recuadro está cubierta por gasto real. Fuera del modo avance el esperado
                             // es cero, el recuadro vale lo registrado y sale lleno: el mapa de siempre.
                             function fraccionLlenado(d) {
@@ -15497,6 +15507,7 @@
                                 else { texto = dinero(x.valor - x.costo); numero = x.valor - x.costo; }
                                 const color = vista === 'mensual' && mensual !== null ? colorRendimientoInversion(mensual, TOPE_RENDIMIENTO_MENSUAL)
                                     : vista === 'sostenido' && mensual !== null ? colorRendimientoInversion(mensual * meses, TOPE_RENDIMIENTO_TOTAL)
+                                    : vista === 'plusvalia' ? colorPlusvaliaInversion(total)
                                     : colorRendimientoInversion(total, TOPE_RENDIMIENTO_TOTAL);
                                 return { texto, color, colorTexto: numero === null ? '#aaa' : numero >= 0 ? '#4dd763' : '#ff5c5c' };
                             }
@@ -17725,7 +17736,8 @@
                                         : (vistaMensual && d.mensual !== undefined) ? d.mensual
                                         : (vistaSostenida && d.mensual !== undefined) ? sostenidoDe(d)
                                         : d.esperado > 0 ? ((d.real - d.esperado) / d.esperado) * 100 : 0;
-                                    const base = esPortafolio
+                                    const base = vistaPlusvalia ? colorPlusvaliaInversion(pctInversion)
+                                        : esPortafolio
                                         ? colorRendimientoInversion(pctInversion, (vistaMensual && d.mensual !== undefined) ? TOPE_RENDIMIENTO_MENSUAL : TOPE_RENDIMIENTO_TOTAL)
                                         : colorTreemapCategoria(d.cat, entradas);
                                     // En "Sostenido" y "Plusvalía" el tamaño no es lo que vale, y en "% Portafolio" sólo cuenta lo que vale: un solo color, sin franja
