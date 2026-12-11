@@ -14850,10 +14850,6 @@
                                 [2 / 3, [47, 158, 79]],
                                 [1, [48, 204, 90]]
                             ];
-                            // Dónde se satura el color: en "% Mensual" se mide el ritmo por mes; en "Total", lo
-                            // ganado o perdido desde la compra.
-                            const TOPE_RENDIMIENTO_MENSUAL = 3;
-                            const TOPE_RENDIMIENTO_TOTAL = 15;
 
                             // La franja de lo ganado o perdido: el color del recuadro mezclado con blanco
                             function aclararColorInversion(rgb) {
@@ -14873,18 +14869,21 @@
                                 return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
 
-                            // "Plusvalía": de -5% a +5% gris oscuro, y por lado sólo tres tonos fijos, sin degradado:
-                            // hasta 15% el oscuro, de 15% a 30% el medio, y de 30% en adelante el intenso
-                            const ZONA_NEUTRA_PLUSVALIA = 5;
-                            const TONOS_PLUSVALIA = {
+                            // El color de los cuadros del portafolio: de -5% a +5% gris oscuro, y por lado sólo tres tonos
+                            // fijos, sin degradado: hasta 15% el oscuro, de 15% a 30% el medio, y de 30% en adelante el
+                            // intenso. En "% Mensual" se mide el ritmo por mes y los cortes van a la quinta parte (1, 3, 6%).
+                            const CORTES_TONOS_INVERSION = [5, 15, 30];
+                            const ESCALA_TONOS_MENSUAL = 1 / 5;
+                            const TONOS_INVERSION = {
                                 perdida: ['rgb(139, 68, 78)', 'rgb(191, 64, 69)', 'rgb(255, 0, 25)'],
                                 ganancia: ['rgb(53, 118, 78)', 'rgb(47, 158, 79)', 'rgb(0, 235, 85)']
                             };
-                            function colorPlusvaliaInversion(porcentaje) {
-                                const abs = Math.abs(porcentaje || 0);
-                                if (abs <= ZONA_NEUTRA_PLUSVALIA) return colorRendimientoInversion(0, 1);
-                                const tonos = TONOS_PLUSVALIA[porcentaje < 0 ? 'perdida' : 'ganancia'];
-                                return abs >= 30 ? tonos[2] : abs >= 15 ? tonos[1] : tonos[0];
+                            function colorTonosInversion(porcentaje, escala = 1) {
+                                const abs = Math.abs(porcentaje || 0) / escala;
+                                const [neutro, medio, intenso] = CORTES_TONOS_INVERSION;
+                                if (abs <= neutro) return colorRendimientoInversion(0, 1);
+                                const tonos = TONOS_INVERSION[porcentaje < 0 ? 'perdida' : 'ganancia'];
+                                return abs >= intenso ? tonos[2] : abs >= medio ? tonos[1] : tonos[0];
                             }
 
                             // Qué parte del recuadro está cubierta por gasto real. Fuera del modo avance el esperado
@@ -15509,10 +15508,9 @@
                                 else if (vista === 'plusvalia') { texto = dinero(x.plus); numero = x.plus; }
                                 else if (vista === 'peso') { texto = fMoneda(x.valor); numero = null; }
                                 else { texto = dinero(x.valor - x.costo); numero = x.valor - x.costo; }
-                                const color = vista === 'mensual' && mensual !== null ? colorRendimientoInversion(mensual, TOPE_RENDIMIENTO_MENSUAL)
-                                    : vista === 'sostenido' && mensual !== null ? colorRendimientoInversion(mensual * meses, TOPE_RENDIMIENTO_TOTAL)
-                                    : vista === 'plusvalia' ? colorPlusvaliaInversion(total)
-                                    : colorRendimientoInversion(total, TOPE_RENDIMIENTO_TOTAL);
+                                const color = vista === 'mensual' && mensual !== null ? colorTonosInversion(mensual, ESCALA_TONOS_MENSUAL)
+                                    : vista === 'sostenido' && mensual !== null ? colorTonosInversion(mensual * meses)
+                                    : colorTonosInversion(total);
                                 return { texto, color, colorTexto: numero === null ? '#aaa' : numero >= 0 ? '#4dd763' : '#ff5c5c' };
                             }
 
@@ -17740,9 +17738,8 @@
                                         : (vistaMensual && d.mensual !== undefined) ? d.mensual
                                         : (vistaSostenida && d.mensual !== undefined) ? sostenidoDe(d)
                                         : d.esperado > 0 ? ((d.real - d.esperado) / d.esperado) * 100 : 0;
-                                    const base = vistaPlusvalia ? colorPlusvaliaInversion(pctInversion)
-                                        : esPortafolio
-                                        ? colorRendimientoInversion(pctInversion, (vistaMensual && d.mensual !== undefined) ? TOPE_RENDIMIENTO_MENSUAL : TOPE_RENDIMIENTO_TOTAL)
+                                    const base = esPortafolio
+                                        ? colorTonosInversion(pctInversion, (vistaMensual && d.mensual !== undefined) ? ESCALA_TONOS_MENSUAL : 1)
                                         : colorTreemapCategoria(d.cat, entradas);
                                     // En "Sostenido" y "Plusvalía" el tamaño no es lo que vale, y en "% Portafolio" sólo cuenta lo que vale: un solo color, sin franja
                                     if (tamanoNoEsValor || vistaPeso) return base;
