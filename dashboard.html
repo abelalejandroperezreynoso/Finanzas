@@ -14873,8 +14873,9 @@
                                 return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
 
-                            // "Plusvalía": de -5% a +5% gris oscuro; de ahí recorre la escala hasta ±20%, y de ±20% a ±30%
-                            // pasa a un rojo (o verde) más intenso, que ya no cambia más allá de ±30%
+                            // "Plusvalía": de -5% a +5% gris oscuro. Ganancias: recorre la escala hasta +20% y de +20% a +30%
+                            // pasa a un verde más intenso. Pérdidas: recorre la escala hasta el rojo apagado en -15%, se queda
+                            // en él hasta -30%, y de -30% para abajo es rojo intenso, para que las pérdidas grandes salten.
                             const ZONA_NEUTRA_PLUSVALIA = 5;
                             const TOPE_RENDIMIENTO_PLUSVALIA = 20;
                             const EXTREMO_PLUSVALIA = 30;
@@ -14882,13 +14883,16 @@
                             function colorPlusvaliaInversion(porcentaje) {
                                 const abs = Math.abs(porcentaje || 0);
                                 if (abs <= ZONA_NEUTRA_PLUSVALIA) return colorRendimientoInversion(0, 1);
-                                const signo = Math.sign(porcentaje);
-                                if (abs <= TOPE_RENDIMIENTO_PLUSVALIA) {
-                                    return colorRendimientoInversion(signo * (abs - ZONA_NEUTRA_PLUSVALIA), TOPE_RENDIMIENTO_PLUSVALIA - ZONA_NEUTRA_PLUSVALIA);
+                                const rango = TOPE_RENDIMIENTO_PLUSVALIA - ZONA_NEUTRA_PLUSVALIA;
+                                if (porcentaje < 0) {
+                                    if (abs >= EXTREMO_PLUSVALIA) return `rgb(${COLOR_EXTREMO_PLUSVALIA.perdida.join(', ')})`;
+                                    // -15% cae en el rojo apagado de la escala (2/3) y ahí se queda
+                                    return colorRendimientoInversion(-Math.min(abs - ZONA_NEUTRA_PLUSVALIA, rango * 2 / 3), rango);
                                 }
+                                if (abs <= TOPE_RENDIMIENTO_PLUSVALIA) return colorRendimientoInversion(abs - ZONA_NEUTRA_PLUSVALIA, rango);
                                 const k = Math.min(1, (abs - TOPE_RENDIMIENTO_PLUSVALIA) / (EXTREMO_PLUSVALIA - TOPE_RENDIMIENTO_PLUSVALIA));
-                                const c0 = ESCALA_RENDIMIENTO_INVERSION[signo < 0 ? 0 : ESCALA_RENDIMIENTO_INVERSION.length - 1][1];
-                                const c1 = COLOR_EXTREMO_PLUSVALIA[signo < 0 ? 'perdida' : 'ganancia'];
+                                const c0 = ESCALA_RENDIMIENTO_INVERSION[ESCALA_RENDIMIENTO_INVERSION.length - 1][1];
+                                const c1 = COLOR_EXTREMO_PLUSVALIA.ganancia;
                                 const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
                                 return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
