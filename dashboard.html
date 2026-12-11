@@ -2347,7 +2347,10 @@
          no lleva sus propios botones: los del mapa mandan sobre las dos. -->
     <div id="caraCurvaInversiones" style="display: none;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; padding: 0; gap: 10px;">
+    <div id="botonTituloCurva" onclick="alternarValorTotalCurva()" style="display: flex; align-items: center; gap: 4px; min-width: 0;">
     <h3 id="tituloCurvaPrincipal" style="font-size: 0.9em; color: #ffffff; margin: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Lo que sale sin pérdida</h3>
+    <svg id="flechaTituloCurva" viewBox="0 0 12 16" width="9" height="12" fill="none" stroke="#4dd763" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none; flex-shrink: 0;"><path d="M3 6l3-3 3 3M3 10l3 3 3-3"/></svg>
+    </div>
     <span id="cifraCurvaPrincipal" style="font-size: 0.9em; font-weight: bold; color: #4dd763; text-align: right; white-space: nowrap;"></span>
     </div>
     <div id="desgloseCurvaPrincipal" style="display: none; font-size: 0.68em; line-height: 1.3; color: #8e8e93; text-align: right; margin: -3px 0 4px 0; white-space: nowrap;"></div>
@@ -4259,6 +4262,8 @@
                                         // en dólares (mismas compras, mismo corte) al tipo de cambio de ese día.
                                         // Lo demás es del dólar.
                                         const deAcciones = [];
+                                        // Lo que vale cada día lo que sigue comprado (para "Valor total")
+                                        const valoresTotales = [];
                                         let iMov = 0;
 
                                         const hoy = new Date(); hoy.setHours(12, 0, 0, 0);
@@ -4297,6 +4302,7 @@
                                             let costoAccesible = 0, costoVivoUsd = 0;
                                             // La ganancia en dólares de las compras que salen sin pérdida en dólares
                                             let gananciaUsd = 0;
+                                            let valorVivo = 0;
 
                                             cats.forEach(c => {
                                                 const lista = lotes[String(c.id)];
@@ -4333,6 +4339,7 @@
                                                         const parte = lote.compradas > 0 ? lote.vivas / lote.compradas : 1;
                                                         costoVivoUsd += lote.costoUsd * parte * peso;
                                                         gananciaUsd += (lote.vivas * cierre.valor - lote.costoUsd * parte) * peso;
+                                                        valorVivo += (enPesos ? valor : lote.vivas * cierre.valor) * peso;
                                                         rendimiento += (enPesos
                                                             ? valor - costo
                                                             : lote.vivas * cierre.valor - lote.costoUsd * parte) * peso;
@@ -4375,6 +4382,7 @@
                                                 ganancias.push((todo ? rendimiento : ganancia) + (enPesos ? realizadoMxn : realizadoUsd));
                                                 costos.push(todo ? (enPesos ? costoVivo : costoVivoUsd) : costoAccesible);
                                                 if (enPesos) deAcciones.push((gananciaUsd + realizadoUsd) * cambio);
+                                                if (todo) valoresTotales.push(valorVivo);
                                             }
 
                                             cursor.setDate(cursor.getDate() + 1);
@@ -4399,7 +4407,7 @@
                                             marcas.push({ indice: i, tipo });
                                         });
 
-                                        return { dias, ganancias, costos, enPesos, todo, marcas, ...(enPesos ? { deAcciones } : {}) };
+                                        return { dias, ganancias, costos, enPesos, todo, marcas, ...(enPesos ? { deAcciones } : {}), ...(todo ? { valoresTotales } : {}) };
                                     }
 
                                     // El botón de los ajustes: guarda la clave, dispara la traída y va
@@ -5555,8 +5563,21 @@
                                             cats: datosCategorias,
                                             precios: cacheHistoricoPrecios,
                                             listo: historicoPreciosListo,
-                                            delPeriodo: plusvaliaDelPeriodo
+                                            delPeriodo: plusvaliaDelPeriodo,
+                                            valorTotal: curvaValorTotal
                                         };
+                                    }
+
+                                    // En "Rendimiento total", el título cambia a "Valor total": lo que valen tus
+                                    // acciones cada día, para ver cómo crece la inversión.
+                                    var curvaValorTotal = localStorage.getItem('curvaValorTotal') === '1';
+                                    function alternarValorTotalCurva() {
+                                        const destino = CURVAS.principal;
+                                        if (!destino.ambito || destino.ambito.vista !== 'todo') return;
+                                        curvaValorTotal = !curvaValorTotal;
+                                        localStorage.setItem('curvaValorTotal', curvaValorTotal ? '1' : '0');
+                                        destino.entradas = null;
+                                        sincronizarCaraInversiones(destino.ambito);
                                     }
 
                                     function mismasEntradasCurva(a, b) {
@@ -6291,6 +6312,11 @@
                                         // Un solo día en el filtro: la vista Hoy, momento a momento. Si ese día no hubo
                                         // bolsa (o no se pudo traer) se queda la de siempre.
                                         let cargandoDia = false;
+                                        // Valor total: lo que vale cada día, al cierre. Un solo día sigue siendo la vista Hoy.
+                                        const unDia = !!periodo && !!periodo.desde && periodo.desde === periodo.hasta;
+                                        if (curvaValorTotal && ambito && ambito.vista === 'todo' && !unDia && serie && !serie.fueraDePeriodo && serie.valoresTotales) {
+                                            return { serie: { ...serie, ganancias: serie.valoresTotales, valorTotal: true }, cargandoDia };
+                                        }
                                         if (!esDolar && historicoPreciosListo && periodo && periodo.desde && periodo.desde === periodo.hasta
                                             && serie && !serie.fueraDePeriodo) {
                                             const delDia = serieIntradia(ambito, periodo.desde, ahora);
@@ -6885,12 +6911,19 @@
                                         const tituloBase = esDolar
                                             ? (nombre ? `USD/MXN · ${nombre}` : 'Tus pesos en dólares')
                                             : esTodo
-                                            ? (nombre ? `Rendimiento · ${nombre}` : 'Rendimiento total')
+                                            ? (curvaValorTotal
+                                                ? (nombre ? `Valor · ${nombre}` : 'Valor total')
+                                                : (nombre ? `Rendimiento · ${nombre}` : 'Rendimiento total'))
                                             : (ambito && ambito.tolerancia > 0)
                                             ? (nombre ? `Pérdida ≤${ambito.tolerancia}% · ${nombre}` : `Lo que sale perdiendo ≤${ambito.tolerancia}%`)
                                             : (nombre ? `Sin pérdida · ${nombre}` : 'Lo que sale sin pérdida');
                                         let tituloVista = tituloBase;
                                         if (tituloEl) tituloEl.textContent = tituloVista;
+                                        // Sólo en Rendimiento total el título es un botón
+                                        const flechaTitulo = destino === CURVAS.principal ? document.getElementById('flechaTituloCurva') : null;
+                                        if (flechaTitulo) flechaTitulo.style.display = esTodo ? '' : 'none';
+                                        const botonTitulo = destino === CURVAS.principal ? document.getElementById('botonTituloCurva') : null;
+                                        if (botonTitulo) botonTitulo.style.cursor = esTodo ? 'pointer' : '';
 
                                         // Con empresas o sectores marcados en el mapa, una línea por cada uno
                                         const comparando = !esDolar && !!ambito && Array.isArray(ambito.comparar) && ambito.comparar.length > 0;
@@ -6950,7 +6983,7 @@
                                         const textoPct = (v) => `${v < 0 ? '' : '+'}${v.toFixed(2)}%`;
 
                                         // Acciones (lo de dólares al tipo de cambio de hoy) + Dólar = la cifra en pesos
-                                        const conDesglose = !!desgloseEl && serie.enPesos && !serie.relativo && !serie.intradia
+                                        const conDesglose = !!desgloseEl && serie.enPesos && !serie.relativo && !serie.intradia && !serie.valorTotal
                                             && Array.isArray(serie.deAcciones) && serie.deAcciones.length === valores.length;
                                         const conSigno = (v) => `${v < -0.005 ? '−' : '+'}${fMoneda(Math.abs(v))}`;
                                         const escribirDesglose = (acciones, total) => {
@@ -6982,7 +7015,7 @@
                                             const ganancia = valores[i];
                                             // En gris cuando no hay nada que contar; en rojo cuando va en pérdida,
                                             // que en lo accesible sólo pasa si una venta ya realizó una.
-                                            const color = ganancia > 0.005 ? VERDE_CURVA : ganancia < -0.005 ? '#ff5c5c' : '#777';
+                                            const color = serie.valorTotal ? '#ffffff' : ganancia > 0.005 ? VERDE_CURVA : ganancia < -0.005 ? '#ff5c5c' : '#777';
 
                                             if (cifraEl) {
                                                 cifraEl.style.color = color;
@@ -6992,7 +7025,8 @@
                                                 // de lo que valía entonces
                                                 const base = (serie.dolar || serie.relativo) ? serie.costos[i] : 0;
                                                 const pct = base > 0.005 ? ` (${ganancia < 0 ? '' : '+'}${((ganancia / base) * 100).toFixed(serie.relativo ? 2 : 1)}%)` : '';
-                                                cifraEl.textContent = `${ganancia < -0.005 ? '' : '+'}${fMoneda(ganancia)}${(serie.dolar || serie.relativo) ? pct : ` ${simbolo}`}`;
+                                                cifraEl.textContent = serie.valorTotal ? `${fMoneda(ganancia)} ${simbolo}`
+                                                    : `${ganancia < -0.005 ? '' : '+'}${fMoneda(ganancia)}${(serie.dolar || serie.relativo) ? pct : ` ${simbolo}`}`;
                                             }
                                             if (conDesglose) escribirDesglose(serie.deAcciones[i], ganancia);
 
