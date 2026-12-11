@@ -1276,6 +1276,12 @@
                             flex-shrink: 0;
                         }
                         .leyenda-comparacion .nombre { font-weight: bold; }
+                        /* El switch de "oportunidad" junto al nombre, más chico que el de Ajustes */
+                        .leyenda-comparacion .ios-switch { width: 38px; height: 23px; }
+                        .leyenda-comparacion .ios-switch-pista::after { width: 19px; height: 19px; }
+                        .leyenda-comparacion .ios-switch input:checked + .ios-switch-pista { background: #ffcc00; }
+                        .leyenda-comparacion .ios-switch input:checked + .ios-switch-pista::after { transform: translateX(15px); }
+                        .leyenda-comparacion .estrella-oportunidad { color: #ffcc00; font-size: 1.05em; }
                         .leyenda-comparacion .pct { font-weight: bold; }
                         .leyenda-comparacion .monto { color: #888; }
         body.modal-abierto {
@@ -6666,8 +6672,16 @@
 
                                         const textoPct = (v) => `${v < 0 ? '' : '+'}${v.toFixed(2)}%`;
                                         const colorDe = (v) => v > 0.005 ? VERDE_CURVA : v < -0.005 ? '#ff5c5c' : '#888';
+                                        // Una empresa del portafolio lleva junto al nombre el switch para marcarla como oportunidad
+                                        const switchOportunidad = (sel) => {
+                                            const cat = sel.esSector || sel.cats ? null : categoriaOportunidad(sel.id);
+                                            if (!cat) return '';
+                                            return `<span class="estrella-oportunidad">★</span><label class="ios-switch" onclick="event.stopPropagation();">`
+                                                + `<input type="checkbox" aria-label="Oportunidad" ${cat.oportunidad ? 'checked' : ''} onchange="cambiarOportunidadEmpresa('${escaparHtml(String(cat.id))}', this.checked, this)">`
+                                                + '<span class="ios-switch-pista"></span></label>';
+                                        };
                                         const fila = (sel, pct, monto) => `<span class="item"><span class="punto" style="background:${sel.color};"></span>`
-                                            + `<span class="nombre">${escaparHtml(sel.nombre)}</span>`
+                                            + `<span class="nombre">${escaparHtml(sel.nombre)}</span>` + switchOportunidad(sel)
                                             + (pct === null ? '<span class="monto">—</span>'
                                                 : `<span class="pct" style="color:${colorDe(pct)};">${textoPct(pct)}</span>`
                                                 + (monto !== null ? `<span class="monto">${monto < -0.005 ? '' : '+'}${fMoneda(monto)}</span>` : ''))
@@ -14344,6 +14358,37 @@
                                 repintarTreemapCategorias();
                             }
 
+                            // ---- Oportunidad: estrella junto al nombre de la empresa ----
+                            // Se marca con el switch de la leyenda de la comparación y va por empresa: todas las
+                            // categorías con el mismo ticker. La base la apaga sola al registrar una compra o venta.
+                            function categoriaOportunidad(id) {
+                                const cat = (datosCategorias || []).find(c => String(c.id) === String(id));
+                                return cat && cat.tipo === 'inversion' && !esCategoriaCajaGbm(cat) ? cat : null;
+                            }
+                            function categoriasMismaEmpresa(cat) {
+                                const ticker = String(cat.ticker || '').trim().toUpperCase();
+                                if (!ticker) return [cat];
+                                return (datosCategorias || []).filter(c => c.tipo === 'inversion' && String(c.ticker || '').trim().toUpperCase() === ticker);
+                            }
+                            function esOportunidadTreemap(d) {
+                                return !!(d && d.cat && d.cat.oportunidad && !d.esLote && !d.esSector && !d.esCaja);
+                            }
+                            async function cambiarOportunidadEmpresa(id, activo, input) {
+                                const cat = categoriaOportunidad(id);
+                                if (!cat) return;
+                                const cats = categoriasMismaEmpresa(cat);
+                                const antes = cats.map(c => !!c.oportunidad);
+                                cats.forEach(c => { c.oportunidad = !!activo; });
+                                repintarTreemapCategorias();
+                                const { error } = await clienteSupabase.from('categorias').update({ oportunidad: !!activo }).in('id', cats.map(c => c.id));
+                                if (error) {
+                                    cats.forEach((c, k) => { c.oportunidad = antes[k]; });
+                                    if (input) input.checked = !!cat.oportunidad;
+                                    repintarTreemapCategorias();
+                                    await alertaIos({ titulo: 'No se pudo guardar', mensaje: explicarFalloAlGuardar(error, 'la oportunidad') });
+                                }
+                            }
+
                             function limpiarSeleccionTreemap() {
                                 seleccionTreemapInversiones = [];
                                 capaSeleccionTreemap = null;
@@ -17356,7 +17401,8 @@
                                     if (ancho <= 0 || alto <= 0) return null;
                                     // Ancho de un texto con letra de 1 px (con holgura)
                                     const ancho1 = (texto, peso) => anchoTextoMedidoTreemap(texto, peso) * 1.04;
-                                    const nombre = String(d.nombre || '');
+                                    // Las empresas marcadas como oportunidad llevan una estrella antes del nombre
+                                    const nombre = (esOportunidadTreemap(d) ? '★ ' : '') + String(d.nombre || '');
                                     const ganancia = d.real - d.esperado;
                                     const redondo = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
                                     const hayRitmo = d.mensual !== undefined && d.meses !== undefined;
@@ -17888,7 +17934,24 @@
                                             lineas.forEach((texto, n) => {
                                                 const f = fuentes[Math.min(n, fuentes.length - 1)];
                                                 lienzo.font = `${f.weight} ${f.size / z}px ${familia}`;
-                                                lienzo.fillText(texto, (x0 + x1) / 2, y + 0.6 * f.size / z);
+                                                const yTexto = y + 0.6 * f.size / z;
+                                                if (n === 0 && texto.startsWith('★ ')) {
+                                                    // La estrella en amarillo y el nombre en blanco, centrados juntos
+                                                    const resto = texto.slice(2);
+                                                    const anchoEstrella = lienzo.measureText('★ ').width;
+                                                    const inicio = (x0 + x1) / 2 - (anchoEstrella + lienzo.measureText(resto).width) / 2;
+                                                    lienzo.save();
+                                                    lienzo.textAlign = 'left';
+                                                    lienzo.fillStyle = '#ffcc00';
+                                                    lienzo.fillText('★ ', inicio, yTexto);
+                                                    lienzo.restore();
+                                                    lienzo.save();
+                                                    lienzo.textAlign = 'left';
+                                                    lienzo.fillText(resto, inicio + anchoEstrella, yTexto);
+                                                    lienzo.restore();
+                                                } else {
+                                                    lienzo.fillText(texto, (x0 + x1) / 2, yTexto);
+                                                }
                                                 y += 1.2 * f.size / z;
                                             });
                                         };
