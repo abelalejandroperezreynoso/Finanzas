@@ -2353,7 +2353,10 @@
     </div>
     <span id="cifraCurvaPrincipal" style="font-size: 0.9em; font-weight: bold; color: #4dd763; text-align: right; white-space: nowrap;"></span>
     </div>
-    <div id="desgloseCurvaPrincipal" style="display: none; font-size: 0.68em; line-height: 1.3; color: #8e8e93; text-align: right; margin: -3px 0 4px 0; white-space: nowrap;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+    <div id="duracionCurvaPrincipal" style="display: none; font-size: 0.68em; line-height: 1.3; color: #8e8e93; margin: -3px 0 4px 0; white-space: nowrap;"></div>
+    <div id="desgloseCurvaPrincipal" style="display: none; font-size: 0.68em; line-height: 1.3; color: #8e8e93; text-align: right; margin: -3px 0 4px auto; white-space: nowrap;"></div>
+    </div>
 
     <div id="cajaCurvaPrincipal" style="position: relative; height: 140px; padding: 0; margin: 0; width: 100%; box-sizing: border-box;">
     <canvas id="graficoCurvaPrincipal" style="width: 100% !important; height: 100% !important; display: block; touch-action: none;"></canvas>
@@ -4087,7 +4090,7 @@
                                         principal: {
                                             lienzo: 'graficoCurvaPrincipal', caja: 'cajaCurvaPrincipal',
                                             pie: 'pieCurvaPrincipal', cifra: 'cifraCurvaPrincipal', titulo: 'tituloCurvaPrincipal',
-                                            leyenda: 'leyendaCurvaPrincipal', desglose: 'desgloseCurvaPrincipal',
+                                            leyenda: 'leyendaCurvaPrincipal', desglose: 'desgloseCurvaPrincipal', duracion: 'duracionCurvaPrincipal',
                                             // Lo que se está mirando y con qué se dibujó: mientras no cambie
                                             // ninguna de las dos cosas, la curva ya pintada sirve.
                                             ambito: null, entradas: null, chart: null
@@ -6688,6 +6691,7 @@
                                             if (i < 0 || i > ultimo) return;
                                             pintarLeyenda(l => (l.pcts[i] === null ? null : { pct: l.pcts[i], monto: l.ganancias[i] }));
                                             if (tituloEl) tituloEl.textContent = conFecha ? fechaDe(i) : tituloVista;
+                                            ponerDuracionCurva(destino);
                                         };
                                         // Con dos dedos, lo que hizo cada una entre los dos puntos. La que se compró ya
                                         // dentro del tramo cuenta desde su primer día.
@@ -6700,6 +6704,7 @@
                                                 return { pct: (cambio / l.bases[b]) * 100, monto: cambio };
                                             });
                                             if (tituloEl) tituloEl.textContent = `${fechaDe(a)} – ${fechaDe(b)}`;
+                                            ponerDuracionCurva(destino, claves[a], claves[b]);
                                         };
 
                                         destino.chart = new Chart(lienzo.getContext('2d'), {
@@ -6853,12 +6858,14 @@
                                             if (i < 0 || i > ultimo) return;
                                             if (unica) ponerCifra(lineas[0].valores[i]); else pintarLeyenda(l => l.valores[i]);
                                             if (tituloEl) tituloEl.textContent = conFecha ? fechaDe(i) : tituloVista;
+                                            ponerDuracionCurva(destino);
                                         };
                                         // Con dos dedos, cuánto llevó cada una entre los dos días
                                         const escribirTramo = (a, b) => {
                                             if (unica) ponerCifra(lineas[0].valores[b] - lineas[0].valores[a]);
                                             else pintarLeyenda(l => l.valores[b] - l.valores[a]);
                                             if (tituloEl) tituloEl.textContent = `${fechaDe(a)} – ${fechaDe(b)}`;
+                                            ponerDuracionCurva(destino, ejes[a], ejes[b]);
                                         };
 
                                         destino.chart = new Chart(lienzo.getContext('2d'), {
@@ -6902,7 +6909,28 @@
                                         escribirDia(ultimo);
                                     }
 
+                                    // Con dos dedos, cuánto tiempo hay entre los dos puntos, debajo de las fechas:
+                                    // "12 días", "7.5 meses", "4.2 años". Sin ms (o null), se esconde.
+                                    function textoDuracionCurva(ms) {
+                                        const dias = ms / 86400000;
+                                        const uno = (v) => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
+                                        if (dias < 1) { const h = Math.max(1, Math.round(ms / 3600000)); return `${h} ${h === 1 ? 'hora' : 'horas'}`; }
+                                        if (dias < 31) { const d = Math.round(dias); return `${d} ${d === 1 ? 'día' : 'días'}`; }
+                                        if (dias < 365) { const m = uno(dias / 30.4375); return `${m} ${m === '1' ? 'mes' : 'meses'}`; }
+                                        const a = uno(dias / 365.25); return `${a} ${a === '1' ? 'año' : 'años'}`;
+                                    }
+                                    function ponerDuracionCurva(destino, desde, hasta) {
+                                        const el = destino && destino.duracion ? document.getElementById(destino.duracion) : null;
+                                        if (!el) return;
+                                        const instante = (k) => typeof k === 'number' ? k : Date.parse(`${String(k).slice(0, 10)}T12:00:00`);
+                                        const ms = (desde === undefined || desde === null) ? NaN : instante(hasta) - instante(desde);
+                                        if (!(ms > 0)) { el.style.display = 'none'; el.textContent = ''; return; }
+                                        el.textContent = textoDuracionCurva(ms);
+                                        el.style.display = 'block';
+                                    }
+
                                     function pintarCurva(destino, ambito, periodo) {
+                                        ponerDuracionCurva(destino);
                                         if (destino.desglose) { const d = document.getElementById(destino.desglose); if (d) { d.style.display = 'none'; d.textContent = ''; } }
                                         if (ambito && ambito.vista === 'finanzas') { pintarCurvaFinanzas(destino, ambito, periodo); return; }
                                         const lienzo = document.getElementById(destino.lienzo);
@@ -7042,6 +7070,7 @@
                                                     : `${ganancia < -0.005 ? '' : '+'}${fMoneda(ganancia)}${(serie.dolar || serie.relativo) ? pct : ` ${simbolo}`}`;
                                             }
                                             if (conDesglose) escribirDesglose(serie.deAcciones[i], ganancia);
+                                            ponerDuracionCurva(destino);
 
                                             if (!tituloEl) return;
                                             // El dólar dice siempre a cuánto estaba, que es lo primero que se busca
@@ -7071,6 +7100,7 @@
                                                 cifraEl.textContent = `${cambio < -0.005 ? '' : '+'}${fMoneda(cambio)}${pct !== null ? ` (${textoPct(pct)})` : ''}`;
                                             }
                                             if (conDesglose) escribirDesglose(serie.deAcciones[b] - serie.deAcciones[a], valores[b] - valores[a]);
+                                            ponerDuracionCurva(destino, serie.instantes ? serie.instantes[a] : serie.dias[a], serie.instantes ? serie.instantes[b] : serie.dias[b]);
                                             // En varios días, dos fechas (con la hora no cabía junto a la cifra)
                                             if (tituloEl && serie.rango && serie.fechas[a] !== serie.fechas[b]) { tituloEl.textContent = `${cuandoDelDia(serie.fechas[a])} – ${cuandoDelDia(serie.fechas[b])}`; return; }
                                             if (tituloEl && serie.intradia) { tituloEl.textContent = `${serie.dias[a]} – ${serie.dias[b]}`; return; }
