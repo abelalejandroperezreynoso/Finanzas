@@ -14873,14 +14873,24 @@
                                 return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
 
-                            // "Plusvalía": de -5% a +5% gris oscuro; de ahí recorre la escala hasta saturar en ±20%
+                            // "Plusvalía": de -5% a +5% gris oscuro; de ahí recorre la escala hasta ±20%, y de ±20% a ±30%
+                            // pasa a un rojo (o verde) más intenso, que ya no cambia más allá de ±30%
                             const ZONA_NEUTRA_PLUSVALIA = 5;
                             const TOPE_RENDIMIENTO_PLUSVALIA = 20;
+                            const EXTREMO_PLUSVALIA = 30;
+                            const COLOR_EXTREMO_PLUSVALIA = { perdida: [255, 0, 25], ganancia: [0, 235, 85] };
                             function colorPlusvaliaInversion(porcentaje) {
                                 const abs = Math.abs(porcentaje || 0);
                                 if (abs <= ZONA_NEUTRA_PLUSVALIA) return colorRendimientoInversion(0, 1);
-                                const tope = TOPE_RENDIMIENTO_PLUSVALIA - ZONA_NEUTRA_PLUSVALIA;
-                                return colorRendimientoInversion(Math.sign(porcentaje) * (abs - ZONA_NEUTRA_PLUSVALIA), tope);
+                                const signo = Math.sign(porcentaje);
+                                if (abs <= TOPE_RENDIMIENTO_PLUSVALIA) {
+                                    return colorRendimientoInversion(signo * (abs - ZONA_NEUTRA_PLUSVALIA), TOPE_RENDIMIENTO_PLUSVALIA - ZONA_NEUTRA_PLUSVALIA);
+                                }
+                                const k = Math.min(1, (abs - TOPE_RENDIMIENTO_PLUSVALIA) / (EXTREMO_PLUSVALIA - TOPE_RENDIMIENTO_PLUSVALIA));
+                                const c0 = ESCALA_RENDIMIENTO_INVERSION[signo < 0 ? 0 : ESCALA_RENDIMIENTO_INVERSION.length - 1][1];
+                                const c1 = COLOR_EXTREMO_PLUSVALIA[signo < 0 ? 'perdida' : 'ganancia'];
+                                const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+                                return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
                             }
 
                             // Qué parte del recuadro está cubierta por gasto real. Fuera del modo avance el esperado
@@ -17865,50 +17875,6 @@
                                     }
                                 };
 
-                                // "Plusvalía": las posiciones que ganan o pierden 30% o más llevan un resplandor por
-                                // dentro, en su mismo color más claro, para que salten a la vista
-                                const UMBRAL_RESPLANDOR_PLUSVALIA = 30;
-                                const pluginResplandorTreemap = {
-                                    id: 'resplandorTreemap',
-                                    afterDatasetsDraw(chart) {
-                                        if (!vistaPlusvalia) return;
-                                        const meta = chart.getDatasetMeta(0);
-                                        if (!meta || !meta.data) return;
-                                        const lienzo = chart.ctx;
-                                        const z = zoomTreemap;
-                                        meta.data.forEach((el, i) => {
-                                            if (!(el.width > 0 && el.height > 0)) return;
-                                            const raw = chart.data.datasets[0].data[i];
-                                            if (esBarraSector(raw)) return;
-                                            const d = buscarDato(raw);
-                                            if (!d || !d.cat || !(d.esperado > 0) || d.real === undefined) return;
-                                            const pct = ((d.real - d.esperado) / d.esperado) * 100;
-                                            if (Math.abs(pct) < UMBRAL_RESPLANDOR_PLUSVALIA) return;
-                                            // El color del recuadro mezclado con mucho blanco
-                                            const c = (colorPlusvaliaInversion(pct).match(/\d+/g) || [0, 0, 0]).map(Number).map(v => Math.round(v + (255 - v) * 0.55));
-                                            const claro = `rgba(${c[0]}, ${c[1]}, ${c[2]}, 0.85)`;
-                                            // El desenfoque no sigue el zoom del lienzo: se mide con el recuadro en pantalla
-                                            const lado = Math.min(el.width, el.height) * z;
-                                            const blur = Math.max(3, Math.min(22, lado * 0.12));
-                                            const borde = Math.max(1, Math.min(2.5, lado * 0.03)) / z;
-                                            lienzo.save();
-                                            lienzo.beginPath();
-                                            lienzo.rect(el.x, el.y, el.width, el.height);
-                                            lienzo.clip();
-                                            // Un borde desenfocado, en dos pasadas para que brille y no sólo se aclare
-                                            lienzo.shadowColor = claro;
-                                            lienzo.shadowBlur = blur;
-                                            lienzo.strokeStyle = claro;
-                                            lienzo.lineWidth = blur * 0.3 / z;
-                                            for (let k = 0; k < 2; k++) lienzo.strokeRect(el.x, el.y, el.width, el.height);
-                                            lienzo.shadowBlur = 0;
-                                            lienzo.lineWidth = borde * 2;
-                                            lienzo.strokeRect(el.x, el.y, el.width, el.height);
-                                            lienzo.restore();
-                                        });
-                                    }
-                                };
-
                                 // Los textos del portafolio van aquí y no en la librería. Ella los mide con el recuadro
                                 // sin zoom: al acercar, un título recortado ("Pro…") sólo crecía, recortado igual, y
                                 // la letra que encogía para caber se iba a cero y desaparecía. Aquí se miden con lo que
@@ -18262,7 +18228,7 @@
                                             else if (d && d.id) verDetallesCategoria(d.id);
                                         }
                                     },
-                                    plugins: [pluginJuntaTreemap, ...(esPortafolio ? [pluginResplandorTreemap, pluginLineasTreemap, pluginTextosTreemap] : [pluginTextosFinanzasTreemap]), pluginSeleccionTreemap, pluginZoomTreemap]
+                                    plugins: [pluginJuntaTreemap, ...(esPortafolio ? [pluginLineasTreemap, pluginTextosTreemap] : [pluginTextosFinanzasTreemap]), pluginSeleccionTreemap, pluginZoomTreemap]
                                 });
                                 // Tras girar el teléfono, el desplazamiento se vuelve a acomodar al nuevo tamaño
                                 limitarZoomTreemap(miTreemapCategorias);
