@@ -5931,7 +5931,8 @@
                                     // `t` (milisegundos) es el instante: las compras y ventas de después todavía no cuentan.
                                     function valorEnMomento(ambito, dia, precios, tc, t) {
                                         const s = serieHistoricaAccesible(ambito, { desde: dia, hasta: dia }, { dia, precios, tc, t });
-                                        return (s && !s.fueraDePeriodo && s.ganancias.length) ? { ganancia: s.ganancias[0], costo: s.costos[0] } : null;
+                                        return (s && !s.fueraDePeriodo && s.ganancias.length)
+                                            ? { ganancia: s.ganancias[0], costo: s.costos[0], ...(s.valoresTotales ? { valor: s.valoresTotales[0] } : {}) } : null;
                                     }
 
                                     // null mientras llegan los datos del día. `ahora` fija el punto de este momento,
@@ -6186,7 +6187,7 @@
                                         // Sin cierre anterior (la primera compra fue ese día) se mide desde el primer momento
                                         // Con el switch apagado se dibuja la plusvalía total de cada momento, sin cero movido
                                         const relativo = plusvaliaDelPeriodo;
-                                        const horas = [], instantes = [], fechas = [], cambios = [], valoresBase = [];
+                                        const horas = [], instantes = [], fechas = [], cambios = [], valoresBase = [], valoresTotales = [];
                                         let primero = null;
                                         momentos.forEach(m => {
                                             const v = calcular(m.clave, m.dia, m.precios, m.tc, m.t);
@@ -6199,6 +6200,7 @@
                                             fechas.push(m.dia);
                                             cambios.push(relativo ? v.ganancia - b.ganancia : v.ganancia);
                                             valoresBase.push(relativo ? b.costo + b.ganancia : v.costo);
+                                            valoresTotales.push(v.valor);
                                         });
                                         if (!horas.length) return { sinDatos: true };
 
@@ -6215,6 +6217,7 @@
 
                                         return { dias: horas, instantes, fechas, marcas, ganancias: cambios, costos: valoresBase, intradia: true, rango: !unDia, relativo, todo: true,
                                             dia: desde, sinBase: !base,
+                                            ...(valoresTotales.every(x => typeof x === 'number') ? { valoresTotales } : {}),
                                             enPesos: monedaTreemapInversiones === 'mxn' };
                                     }
 
@@ -6312,10 +6315,20 @@
                                         // Un solo día en el filtro: la vista Hoy, momento a momento. Si ese día no hubo
                                         // bolsa (o no se pudo traer) se queda la de siempre.
                                         let cargandoDia = false;
-                                        // Valor total: lo que vale cada día, al cierre. Un solo día sigue siendo la vista Hoy.
-                                        const unDia = !!periodo && !!periodo.desde && periodo.desde === periodo.hasta;
-                                        if (curvaValorTotal && ambito && ambito.vista === 'todo' && !unDia && serie && !serie.fueraDePeriodo && serie.valoresTotales) {
-                                            return { serie: { ...serie, ganancias: serie.valoresTotales, valorTotal: true }, cargandoDia };
+                                        // Valor total: lo que vale lo comprado, con el mismo detalle que el rendimiento
+                                        // (momento a momento en Hoy, 7 días o un mes; por cierres en lo demás)
+                                        if (curvaValorTotal && ambito && ambito.vista === 'todo' && historicoPreciosListo && serie && !serie.fueraDePeriodo && serie.valoresTotales) {
+                                            const unDia = !!periodo && !!periodo.desde && periodo.desde === periodo.hasta;
+                                            let base = serie;
+                                            if (unDia) {
+                                                const delDia = serieIntradia(ambito, periodo.desde, ahora);
+                                                if (!delDia) cargandoDia = true;
+                                                else if (!delDia.sinDatos && delDia.valoresTotales) base = delDia;
+                                            } else if (periodo) {
+                                                const delRango = serieRangoIntradia(ambito, periodo, ahora);
+                                                if (delRango && !delRango.sinDatos && delRango.valoresTotales) base = delRango;
+                                            }
+                                            return { serie: { ...base, ganancias: base.valoresTotales, valorTotal: true, relativo: false }, cargandoDia };
                                         }
                                         if (!esDolar && historicoPreciosListo && periodo && periodo.desde && periodo.desde === periodo.hasta
                                             && serie && !serie.fueraDePeriodo) {
@@ -6933,7 +6946,7 @@
 
                                         let { serie, cargandoDia } = serieDeLaCurva(ambito, periodo);
                                         if (serie && serie.intradia && !serie.rango) {
-                                            const cuando = cuandoDelDia(periodo.desde);
+                                            const cuando = serie.valorTotal ? `Valor · ${cuandoDelDia(periodo.desde)}` : cuandoDelDia(periodo.desde);
                                             tituloVista = nombre ? `${cuando} · ${nombre}` : cuando;
                                             if (tituloEl) tituloEl.textContent = tituloVista;
                                         } else if (serie && serie.relativo) {
