@@ -17378,6 +17378,17 @@
                                         return { lineas: [nombre], fuentes: [{ size: tamUno, weight: 'bold' }] };
                                     }
                                     if (!(tamNombre > 0)) return null;
+                                    // En "Plusvalía" va además lo ganado sobre lo que costó: abajo si cabe, si no junto a la cifra
+                                    if (vistaPlusvalia && pctG !== null) {
+                                        const extra = pctGanancia.find(f => ancho1(f, 'normal') * tamCifra * 0.85 <= ancho);
+                                        if (extra && 1.2 * (tamNombre + tamCifra * 1.85) <= alto) {
+                                            return { lineas: [nombre, cifra, extra],
+                                                fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }, { size: tamCifra * 0.85, weight: 'normal' }] };
+                                        }
+                                        const junto = `${cifra} ${pctGanancia[pctGanancia.length - 1]}`;
+                                        const tamJunto = Math.min(tamCifra, ancho / ancho1(junto, '600'));
+                                        return { lineas: [nombre, junto], fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamJunto, weight: '600' }] };
+                                    }
                                     // Las compras llevan además su ritmo, si cabe
                                     if (hayRitmo && d.esLote && !vistaMensual && !vistaSostenida) {
                                         const extra = ritmo.find(f => ancho1(f, 'normal') * tamCifra * 0.85 <= ancho);
