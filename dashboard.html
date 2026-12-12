@@ -15552,7 +15552,7 @@
                                 else if (vista === 'ganancia' && x.costo > 0) { texto = `${signo(total)}${Math.abs(total).toFixed(1)}%`; numero = total; }
                                 else if (vista === 'plusvalia') { texto = dinero(x.plus); numero = x.plus; }
                                 else if (vista === 'peso') { texto = fMoneda(x.valor); numero = null; }
-                                else { texto = dinero(x.valor - x.costo); numero = x.valor - x.costo; }
+                                else { texto = fMoneda(x.valor); numero = x.valor - x.costo; }
                                 const color = vista === 'mensual' && mensual !== null ? colorTonosInversion(mensual, ESCALA_TONOS_MENSUAL)
                                     : vista === 'sostenido' && mensual !== null ? colorTonosInversion(mensual * meses)
                                     : colorTonosInversion(total);
@@ -16763,6 +16763,7 @@
                                 const vistaPlusvalia = esPortafolio && rendimientoTreemapInversiones === 'plusvalia';
                                 const vistaPeso = esPortafolio && rendimientoTreemapInversiones === 'peso';
                                 const vistaGananciaPct = esPortafolio && rendimientoTreemapInversiones === 'ganancia';
+                                const vistaTotal = esPortafolio && rendimientoTreemapInversiones === 'total';
                                 const plusvaliaDe = (d) => d.esperado > 0 && d.real !== undefined
                                     ? (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) : 0;
                                 // En estas dos vistas el tamaño no es lo que vale: los recuadros van de un solo color
@@ -17421,8 +17422,11 @@
                                     const pctG = d.esperado > 0 ? (ganancia / d.esperado) * 100 : null;
                                     const pctGanancia = pctG === null ? dinero
                                         : [`${pctG >= 0 ? '+' : ''}${pctG.toFixed(1)}%`, `${pctG >= 0 ? '+' : ''}${Math.abs(pctG) >= 9.95 ? Math.round(pctG) : pctG.toFixed(1)}%`];
+                                    // En "Total", lo que vale hoy la posición (lo invertido con su ganancia o pérdida)
+                                    const valor = [fMoneda(valorD), redondo(valorD), montoCompactoTreemap(valorD)];
                                     const formas = vistaPeso ? peso : vistaGananciaPct ? pctGanancia
-                                        : (vistaMensual || vistaSostenida) && hayRitmo ? ritmo : dinero;
+                                        : (vistaMensual || vistaSostenida) && hayRitmo ? ritmo
+                                        : vistaTotal ? valor : dinero;
 
                                     // Dos renglones: nombre y cifra
                                     let tamNombre = Math.min(Math.min(w, h) * 0.25, ancho / ancho1(nombre, 'bold'));
