@@ -21693,7 +21693,7 @@
                                 [
                                     ...(datosCuentas || []).filter(cu => cu.descripcion && DATO_QUE_CAMBIA.test(cu.descripcion)).map(cu => ({ que: 'cuenta', id: cu.id, nombre: cu.nombre, texto: cu.descripcion })),
                                     ...cats.filter(c => c.tipo !== 'salud' && c.descripcion && DATO_QUE_CAMBIA.test(c.descripcion)).map(c => ({ que: 'categoría', id: c.id, nombre: c.nombre, texto: c.descripcion, categoria_id: c.id })),
-                                ].filter(d => vigente(`descfija:${d.que}:${d.id}`)).slice(0, 2).forEach(d => {
+                                ].filter(d => vigente(`descfija:${d.que}:${d.id}`)).forEach(d => {
                                     avisos.push({
                                         clave: `descfija:${d.que}:${d.id}`, categoria_id: d.categoria_id || null, etiqueta: 'Descripción',
                                         texto: `La descripción de ${d.nombre} trae datos que cambian.`,
@@ -21748,7 +21748,6 @@
                                     // gasolina) se registra al hacerlo, no "toca".
                                     .filter(({ c, dia }) => c.prioridad === 'operativa' || c.esExactoRecurrencia || c.diasRecurrencia >= 14 || enPlan(c, dia))
                                     .sort((a, b) => a.dia.localeCompare(b.dia))
-                                    .slice(0, 2)
                                     .forEach(({ c, dia }) => {
                                         const clave = `rec:${c.id}:${dia}`;
                                         if (!vigente(clave)) return;
@@ -21967,9 +21966,8 @@
                                         primario: { texto: 'Revisarlo', vuelve: 30, mensaje: `Revisa qué hábitos me faltan registrar para saber qué detona mi ${c.nombre} y propónmelos.` },
                                         secundario: { texto: 'Ahora no', dias: 14 }
                                     });
-                                    break;
                                 }
-                                const saludPrimero = pendSalud.slice(0, 4);
+                                const saludPrimero = pendSalud;
                                 // Si hay "¿Cómo sigues?", ése manda en el saludo antes que el del sueño
                                 if (saludoSalud) saludPrimero.forEach(a => { if (a.saludo_salud === saludoSueno) delete a.saludo_salud; });
                                 avisos.push(...saludPrimero);
@@ -21985,9 +21983,9 @@
                                     (grupos[k] = grupos[k] || []).push(r);
                                 });
                                 let raros = 0;
-                                Object.entries(grupos).filter(([, g]) => g.length > 1).slice(0, 3).forEach(([k, g]) => {
+                                Object.entries(grupos).filter(([, g]) => g.length > 1).forEach(([k, g]) => {
                                     const clave = `dup:${k}`;
-                                    if (raros >= 1 || !vigente(clave)) return;
+                                    if (!vigente(clave)) return;
                                     const c = catPorId[String(g[0].categoria_id)];
                                     const dia = diaLocal(g[0].fecha);
                                     raros++;
@@ -22015,7 +22013,6 @@
                                                 primario: { texto: 'Revisar', mensaje: `El ${diaLocal(r.fecha)} hay un gasto de ${fMoneda(monto)} en ${c.nombre}, cuando lo normal ahí es cerca de ${fMoneda(mediana)}. Revisa ese movimiento y dime si parece un error.` },
                                                 secundario: { texto: 'Está bien', dias: null }
                                             });
-                                            break;
                                         }
                                     }
                                 }
@@ -22040,7 +22037,6 @@
                                             primario: { texto: 'Revisar', mensaje: `Revisa la categoría ${c.nombre}: ${texto} ¿Tiene el tipo correcto? Si no, propónme el cambio${sugerido === 'salud' ? ' a Salud' : ''}.` },
                                             secundario: { texto: 'Está bien', dias: null }
                                         });
-                                        break;
                                     }
                                 }
 
@@ -22049,10 +22045,10 @@
                                 // (cuenta con movimientos que todavía no tiene descripción)
                                 const usosPorCuenta = {};
                                 movs.forEach(r => { const c = catPorId[String(r.categoria_id)]; if (c) usosPorCuenta[String(c.cuenta_id)] = (usosPorCuenta[String(c.cuenta_id)] || 0) + 1; });
-                                const cuentaSinDesc = (datosCuentas || []).filter(cu => !cu.descripcion && (usosPorCuenta[String(cu.id)] || 0) >= 5)
+                                const cuentasSinDesc = (datosCuentas || []).filter(cu => !cu.descripcion && (usosPorCuenta[String(cu.id)] || 0) >= 5)
                                     .sort((a, b) => (usosPorCuenta[String(b.id)] || 0) - (usosPorCuenta[String(a.id)] || 0))
-                                    .find(cu => vigente(`desccta:${cu.id}`));
-                                if (cuentaSinDesc) {
+                                    .filter(cu => vigente(`desccta:${cu.id}`));
+                                cuentasSinDesc.forEach(cuentaSinDesc => {
                                     const nCats = cats.filter(c => String(c.cuenta_id) === String(cuentaSinDesc.id)).length;
                                     avisos.push({
                                         clave: `desccta:${cuentaSinDesc.id}`, etiqueta: 'Para conocerte mejor',
@@ -22061,15 +22057,15 @@
                                         primario: { texto: 'Describirla', mensaje: `Ayúdame a escribir la descripción de la cuenta ${cuentaSinDesc.nombre}. Revisa sus categorías y movimientos y hazme preguntas con opciones para entender qué es; luego propónme la descripción.` },
                                         secundario: { texto: 'Ahora no', dias: 7 }
                                     });
-                                }
+                                });
 
-                                // 6. Después, la categoría más usada sin descripción. Mientras haya una cuenta pendiente de
+                                // 6. Después, las categorías sin descripción (las más usadas primero). Mientras haya una cuenta pendiente de
                                 // describir, sólo entran categorías de cuentas que ya tienen la suya
                                 const cuentaDescrita = c => { const cu = (datosCuentas || []).find(x => String(x.id) === String(c.cuenta_id)); return !!(cu && cu.descripcion); };
-                                const sinDescripcion = cats.filter(c => !c.descripcion && (c.vecesUsada || 0) >= 5 && c.tipo !== 'inversion' && (!cuentaSinDesc || cuentaDescrita(c)))
+                                cats.filter(c => !c.descripcion && (c.vecesUsada || 0) >= 5 && c.tipo !== 'inversion' && (!cuentasSinDesc.length || cuentaDescrita(c)))
                                     .sort((a, b) => (b.vecesUsada || 0) - (a.vecesUsada || 0))
-                                    .find(c => vigente(`desc:${c.id}`));
-                                if (sinDescripcion) {
+                                    .filter(c => vigente(`desc:${c.id}`))
+                                    .forEach(sinDescripcion => {
                                     avisos.push({
                                         clave: `desc:${sinDescripcion.id}`, categoria_id: sinDescripcion.id, etiqueta: 'Para conocerte mejor',
                                         texto: `${sinDescripcion.nombre} no tiene descripción.`,
@@ -22077,7 +22073,7 @@
                                         primario: { texto: 'Describirla', mensaje: `Ayúdame a escribir la descripción de la categoría ${sinDescripcion.nombre}. Revisa sus movimientos y hazme preguntas con opciones para entender para qué la uso; luego propónme la descripción.` },
                                         secundario: { texto: 'Ahora no', dias: 7 }
                                     });
-                                }
+                                });
                                 // 6b. Porcentajes de subsectores que no se pudieron calcular o que ya no cuadran con sus subsectores
                                 cats.filter(c => c.tipo === 'inversion' && c.pesos_subsectores && typeof c.pesos_subsectores === 'object').forEach(c => {
                                     const ps = c.pesos_subsectores;
@@ -22161,7 +22157,7 @@
                                         secundario: { texto: 'Descartar', dias: null }
                                     });
                                 });
-                                return propios.sort((x, y) => (y.plan ? 1 : 0) - (x.plan ? 1 : 0)).slice(0, 10);
+                                return propios.sort((x, y) => (y.plan ? 1 : 0) - (x.plan ? 1 : 0));
                             }
 
                             // ---- Revisión diaria con IA ----
