@@ -22164,12 +22164,12 @@
                                         secundario: { texto: 'Descartar', dias: null }
                                     });
                                 });
-                                // Agrupados por su etiqueta (Salud, Pago recurrente…), en el orden en que aparece cada una;
-                                // lo del plan va primero
+                                // Agrupados (los de Salud por su categoría: Agua, Sueño…; los demás por su etiqueta), en el
+                                // orden en que aparece cada grupo; lo del plan va primero
                                 propios.sort((x, y) => (y.plan ? 1 : 0) - (x.plan ? 1 : 0));
                                 const ordenGrupo = {};
-                                propios.forEach((a, i) => { if (!(a.etiqueta in ordenGrupo)) ordenGrupo[a.etiqueta] = i; });
-                                return propios.map((a, i) => [a, i]).sort((x, y) => ordenGrupo[x[0].etiqueta] - ordenGrupo[y[0].etiqueta] || x[1] - y[1]).map(x => x[0]);
+                                propios.forEach((a, i) => { const g = grupoDeAviso(a); if (!(g in ordenGrupo)) ordenGrupo[g] = i; });
+                                return propios.map((a, i) => [a, i]).sort((x, y) => ordenGrupo[grupoDeAviso(x[0])] - ordenGrupo[grupoDeAviso(y[0])] || x[1] - y[1]).map(x => x[0]);
                             }
 
                             // ---- Revisión diaria con IA ----
@@ -22311,11 +22311,20 @@
                                 indicePendiente = Math.min(Math.max(indicePendiente + d, 0), avisosMostrados.length - 1);
                                 pintarPreguntasAsistente();
                             }
+                            // El grupo de un pendiente: los de Salud, su categoría; los demás, su etiqueta
+                            function grupoDeAviso(a) {
+                                if (a.salud && a.categoria_id) {
+                                    const c = (datosCategorias || []).find(x => String(x.id) === String(a.categoria_id));
+                                    if (c && c.nombre) return c.nombre;
+                                }
+                                return a.etiqueta;
+                            }
                             function gruposPendientes() {
                                 const grupos = [];
                                 avisosMostrados.forEach((x, i) => {
                                     const g = grupos[grupos.length - 1];
-                                    if (g && g.etiqueta === x.etiqueta) g.n++; else grupos.push({ etiqueta: x.etiqueta, desde: i, n: 1 });
+                                    const nombre = grupoDeAviso(x);
+                                    if (g && g.etiqueta === nombre) g.n++; else grupos.push({ etiqueta: nombre, desde: i, n: 1 });
                                 });
                                 return grupos;
                             }
@@ -22331,7 +22340,7 @@
                                 const flecha = d => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"></path></svg>`;
                                 // Los grupos (por etiqueta) en una fila: el número cuenta dentro del grupo y tocar uno salta a él
                                 const grupos = gruposPendientes();
-                                const grupo = grupos.find(g => g.etiqueta === a.etiqueta);
+                                const grupo = grupos.find(g => k >= g.desde && k < g.desde + g.n);
                                 const conGrupos = grupos.length > 1;
                                 const enGrupo = conGrupos ? `${k - grupo.desde + 1} de ${grupo.n}` : `${k + 1} de ${n}`;
                                 return `
