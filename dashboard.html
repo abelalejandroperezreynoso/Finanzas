@@ -21903,7 +21903,8 @@
                                         if (atraso > Math.max(3, cada)) return;
                                         dia = toca;
                                         texto = atraso === 0 ? `Hoy toca ${c.nombre}.` : `${c.nombre} tocaba el ${fechaCorta(toca)}.`;
-                                        detalle = `Lo registras cada ${cada} días; el último fue el ${fechaCorta(ultimo)}.`;
+                                        const hace = Math.round((deDia(hoy) - deDia(ultimo)) / diaMs);
+                                        detalle = `Lo registras cada ${cada} días; el último fue ${hace <= 0 ? 'hoy' : hace === 1 ? 'ayer' : `hace ${hace} días`}.`;
                                         secundario = { texto: 'Todavía no', dias: 1 };
                                     } else if (esEnfermedadSalud(c) && tiene.has(ayer) && !tiene.has(hoy)) {
                                         // Sólo en enfermedades (por su grupo o, sin grupo, por su nombre): a un hábito
