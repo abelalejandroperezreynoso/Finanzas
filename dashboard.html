@@ -396,6 +396,9 @@
         .cp-grupos button span { font-size: 12px; color: #8a8880; }
         .chat-preguntas .cp-grupos button.activo { background: #c96442; color: #fff; }
         .cp-grupos button.activo span { color: rgba(255, 255, 255, 0.8); }
+        .cp-grupos .cp-grupo-x { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -4px -6px -4px 0; border-radius: 50%;
+            background: rgba(20, 20, 19, 0.08); color: #5e5d59; }
+        .cp-grupos button.activo .cp-grupo-x { background: rgba(255, 255, 255, 0.25); color: #fff; }
         .cp-detalle { font-size: 15px; line-height: 1.5; color: #5e5d59; margin: -2px 0 6px; }
         .chat-credito { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #e8e6dc; z-index: 4; pointer-events: none; transition: height 0.25s ease; }
         .chat-credito.gastando { height: 6px; }
@@ -22328,6 +22331,50 @@
                                 });
                                 return grupos;
                             }
+                            // Un grupo se marca entero como "No hubo" cuando todos sus pendientes tienen esa opción
+                            function grupoConNoHubo(g) {
+                                return avisosMostrados.slice(g.desde, g.desde + g.n).every(a => a.secundario && a.secundario.texto === 'No hubo');
+                            }
+                            // La X de la pastilla: "No hubo" en todos los pendientes del grupo, con un solo guardado
+                            async function noHuboGrupoPendiente(desde) {
+                                const g = gruposPendientes().find(x => x.desde === desde);
+                                if (!g || !grupoConNoHubo(g)) return;
+                                const lista = avisosMostrados.slice(g.desde, g.desde + g.n);
+                                const dias = lista.map(a => (a.registrar && a.registrar.dia) || (a.secundario.registrarCero && a.secundario.registrarCero.dias[0])).filter(Boolean);
+                                const cuando = dias.length ? dias.map(fechaRelativa).join(', ').replace(/, ([^,]*)$/, ' y $1') : '';
+                                const k = await alertaIos({
+                                    titulo: `¿No hubo ${g.etiqueta}?`,
+                                    mensaje: cuando ? `Se marca ${cuando}.` : `Se marcan los ${g.n} pendientes.`,
+                                    botones: [{ texto: 'Cancelar', estilo: 'cancelar' }, { texto: 'No hubo' }]
+                                });
+                                if (k !== 1) return;
+                                // Los hábitos: un registro en 0 por día, todos de una vez
+                                const filas = [];
+                                lista.filter(a => a.secundario.registrarCero).forEach(a => {
+                                    const { categoria_id, dias: ds } = a.secundario.registrarCero;
+                                    ds.forEach(dia => filas.push({ categoria_id, fecha: fechaDeDiaLocal(dia, '12:00'), monto: 0, cantidad: 0, descripcion: 'No hubo', user_id: currentUser.id }));
+                                });
+                                if (filas.length) {
+                                    const { data, error } = await clienteSupabase.from('registros').insert(filas).select('id, fecha');
+                                    if (error) {
+                                        await alertaIos({ titulo: 'No se pudo guardar', mensaje: explicarFalloAlGuardar(error, 'los registros') });
+                                        return;
+                                    }
+                                    (data || []).forEach((r, i) => datosSalud.unshift({ id: r.id, categoria_id: filas[i].categoria_id, fecha: r.fecha || filas[i].fecha, cantidad: 0, descripcion: 'No hubo' }));
+                                }
+                                // Lo demás (el sueño, una enfermedad) sólo se quita de la lista
+                                const otros = lista.filter(a => !a.secundario.registrarCero);
+                                if (otros.length) {
+                                    const descartados = avisosDescartados();
+                                    otros.forEach(a => { descartados[a.clave] = a.secundario.dias ? Date.now() + a.secundario.dias * 86400000 : 0; marcarHallazgoIa(a, 'descartado'); });
+                                    try { localStorage.setItem(claveAvisos(), JSON.stringify(descartados)); } catch (e) { /* sin almacenamiento */ }
+                                }
+                                // Se queda en el mismo lugar de la lista: el siguiente grupo
+                                avisosMostrados = avisosDelGrupo(avisosAsistente());
+                                indicePendiente = Math.min(g.desde, Math.max(0, avisosMostrados.length - 1));
+                                pintarChatAsistente(true);
+                                if (filas.length) refrescarTodo().catch(e => console.warn('Refrescar tras No hubo', e));
+                            }
                             function irAGrupoPendiente(i) {
                                 indicePendiente = i;
                                 pintarPreguntasAsistente();
@@ -22355,7 +22402,8 @@
                                         </button>
                                     </div>
                                     ${conGrupos
-                                        ? `<div class="cp-grupos" id="cpGrupos">${grupos.map(g => `<button type="button" class="${g === grupo ? 'activo' : ''}" onclick="irAGrupoPendiente(${g.desde})">${escaparHtml(g.etiqueta)}<span>${g.n}</span></button>`).join('')}</div>`
+                                        ? `<div class="cp-grupos" id="cpGrupos">${grupos.map(g => `<button type="button" class="${g === grupo ? 'activo' : ''}" onclick="irAGrupoPendiente(${g.desde})">${escaparHtml(g.etiqueta)}<span>${g.n}</span>${grupoConNoHubo(g)
+                                            ? `<span class="cp-grupo-x" role="button" aria-label="No hubo en todos" onclick="event.stopPropagation(); noHuboGrupoPendiente(${g.desde})"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>` : ''}</button>`).join('')}</div>`
                                         : `<div class="cp-etiqueta">${escaparHtml(a.etiqueta)}</div>`}
                                     <div class="cp-titulo">${escaparHtml(a.texto)}</div>
                                     ${(() => {
