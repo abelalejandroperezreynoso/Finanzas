@@ -18,7 +18,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
-import { comoVaGasto, graficaGasto, graficaRitmo, mesesComparables, mesesPrevios } from "./gasto.ts";
+import { comoVaGasto, graficaGasto, graficaRitmo, graficasDeLaRespuesta, mesesComparables, mesesPrevios } from "./gasto.ts";
 import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
 import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, leerCorrecciones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
@@ -816,7 +816,7 @@ const HERRAMIENTAS: Json[] = [
     name: "listar_recurrentes",
     description:
       "Pagos y cobros recurrentes que la app detectó en su historial (los de su pantalla Recurrentes): cada cuántos días, próxima fecha, si está vencido, " +
-      "monto sugerido, si es exacto o aproximado, cuántos periodos seguidos lleva y las fechas de los próximos 45 días. Úsala para \"¿qué pagos vienen?\", " +
+      "monto sugerido, si es exacto o aproximado, cuántas veces ha caído a ese ritmo (puede haber huecos: no digas que son seguidas) y las fechas de los próximos 45 días. Úsala para \"¿qué pagos vienen?\", " +
       "\"¿cuándo me cae…?\" o para avisar de lo vencido.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
@@ -3875,7 +3875,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         texto: recortar({
           nota: "monto negativo = sale, positivo = entra. vencido = la fecha esperada ya pasó y no se ha registrado. " +
             "Un pago obligatorio (renta, mantenimiento) no se evita; lo que se repite cada pocos días (cada_dias menor a 14) es un gasto común, no un pago.",
-          recurrentes: tabla(["categoria", "tipo", "prioridad", "cuenta", "cada_dias", "siguiente", "vencido", "monto", "monto_es", "fecha", "periodos_seguidos", "fechas_proximas"], filas as Json[][]),
+          recurrentes: tabla(["categoria", "tipo", "prioridad", "cuenta", "cada_dias", "siguiente", "vencido", "monto", "monto_es", "fecha", "veces_a_ese_ritmo", "fechas_proximas"], filas as Json[][]),
         }),
       };
     }
@@ -4216,11 +4216,11 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const grafica = !zona.conGraficas ? null
         : (zona.conColumnas ? graficaRitmo(datosGasto, tituloGasto) : null) ?? graficaGasto(resultado, hoyL, tituloGasto, zona.conColumnas === true);
       if (!grafica) return { texto: recortar(resultado) };
-      listas.push({ grafica });
+      listas.push({ grafica, gasto: pedidas.map((id) => String(catalogo.categorias.find((c: Json) => String(c.id) === id)?.nombre ?? id)) });
       return {
         texto: recortar({
           ...comoVaGasto({ ...datosGasto, conGrafica: true }),
-          nota: "Contesta con respuesta tal cual: todos sus renglones, en su orden y con sus palabras, sin pasarla a lista ni quitar ninguno. " +
+          nota: "Contesta con respuesta tal cual: todos sus renglones, en su orden y con sus palabras y sus párrafos separados, sin pasarla a lista ni quitar ninguno. " +
             "La gráfica de barras (al ritmo del gasto: por semana, por mes...) ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas sus cifras.",
         }),
       };
@@ -6094,7 +6094,7 @@ Deno.serve(async (req) => {
     }
     texto = sinVoseo(texto);
     await anotar("asistente", modeloUsado, usos);
-    return responder({ nuevos, texto, propuestas, preguntas, memoria: cambiosMemoria, listas, ...("plan" in extras ? { plan: extras.plan } : {}), ...(continuar ? { continuar: true } : {}) });
+    return responder({ nuevos, texto, propuestas, preguntas, memoria: cambiosMemoria, listas: graficasDeLaRespuesta(listas, texto), ...("plan" in extras ? { plan: extras.plan } : {}), ...(continuar ? { continuar: true } : {}) });
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) {
       return responder({ error: "La clave de Anthropic no es válida. Revisa el secreto ANTHROPIC_API_KEY." }, 500);
