@@ -155,5 +155,7 @@ export function graficaGasto(r: ReturnType<typeof comoVaGasto>, hoy: string, tit
     ...base, tipo: "columnas",
     series: [{ nombre: alDia, valores: aFecha }, ...(resto.some((v) => v > 0) ? [{ nombre: "Resto del mes", valores: resto }] : [])],
     ...(falta ? { estimado: true } : {}),
+    // La línea punteada: el promedio por mes completo (con un solo mes sería esa misma barra)
+    ...(meses.length > 1 && r.promedio_mensual_de_todos ? { promedio: r.promedio_mensual_de_todos } : {}),
   };
 }
