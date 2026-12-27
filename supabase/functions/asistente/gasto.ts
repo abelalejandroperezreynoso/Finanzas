@@ -11,8 +11,25 @@ export type DatosGasto = {
   etiqueta: Record<string, string>;
   primerGasto: string | null;        // primer día con un gasto registrado en la app
   primeroPedidas: string | null;     // primer día con un gasto en las categorías pedidas
+  recurrente?: Recurrente | null;    // el patrón que la app detectó (pantalla Recurrentes), si lo tiene
   conGrafica?: boolean;              // las cifras de cada mes ya se ven en las barras: no van en el texto
 };
+
+export type Recurrente = { cada_dias: number; siguiente: string; seguidos: number; monto: number };
+
+// El ritmo de un gasto con los mismos cortes y nombres que `describirRecurrencia` de dashboard.html: si cambian allá,
+// cambian aquí. `cada` es de cuánto en cuánto se parte la gráfica.
+type Ritmo = { unidad: "dias" | "semana" | "quincena" | "meses" | "anio"; cada: number; es: string; racha: [string, string]; por: string };
+export function ritmoDe(dias: number): Ritmo {
+  if (dias >= 6 && dias <= 8) return { unidad: "semana", cada: 1, es: "semanal", racha: ["semana seguida", "semanas seguidas"], por: "semana" };
+  if (dias >= 14 && dias <= 16) return { unidad: "quincena", cada: 1, es: "quincenal", racha: ["quincena seguida", "quincenas seguidas"], por: "quincena" };
+  if (dias >= 28 && dias <= 32) return { unidad: "meses", cada: 1, es: "mensual", racha: ["mes seguido", "meses seguidos"], por: "mes" };
+  if (dias >= 360) return { unidad: "anio", cada: 1, es: "anual", racha: ["año seguido", "años seguidos"], por: "año" };
+  const es = dias === 1 ? "de todos los días" : `de cada ~${dias} días`, racha: [string, string] = ["periodo seguido", "periodos seguidos"];
+  // Más de un mes se parte en meses enteros (cada ~61 días = de dos en dos); menos, en bloques de esos días
+  if (dias > 32) { const k = Math.max(1, Math.round(dias / 30.44)); return { unidad: "meses", cada: k, es, racha, por: k === 1 ? "mes" : `${k} meses` }; }
+  return { unidad: "dias", cada: dias, es, racha, por: dias === 1 ? "día" : `${dias} días` };
+}
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const nombreMes = (m: string) => MESES[Number(m.slice(5, 7)) - 1];
@@ -66,7 +83,12 @@ export function comoVaGasto(d: DatosGasto) {
   const todas = historial.map((m) => ({ mes: m, aFecha: sumar(pedidas, m, dia), completo: sumar(pedidas, m) }));
   const normalFecha = prom(filas.map((f) => f.aFecha.total)), normalMes = prom(filas.map((f) => f.completo.total));
   const diferencia = lleva.total - normalFecha;
-  const cierre = lleva.total + (normalMes - normalFecha);
+  // Con cuánto cerraría: si es recurrente, con los pagos que tocan de aquí a fin de mes (el promedio contaba dos veces uno
+  // mensual que ya se pagó); si no, con lo que suele gastar en estos días que faltan
+  const rec = d.recurrente && d.recurrente.cada_dias > 0 && d.recurrente.monto > 0 ? d.recurrente : null;
+  const finMes = `${mes}-${diasDe(mes)}`, proximo = rec && rec.siguiente > d.hoy ? rec.siguiente : d.hoy;
+  const porPagar = rec && proximo <= finMes ? Math.floor((Date.parse(finMes) - Date.parse(proximo)) / 86_400_000 / rec.cada_dias) + 1 : 0;
+  const cierre = lleva.total + (rec ? porPagar * rec.monto : normalMes - normalFecha);
   const hayComparacion = filas.length > 0 && (normalMes > 0 || lleva.total > 0);
   const parecido = Math.abs(diferencia) <= Math.max(normalFecha * 0.1, 1);
 
@@ -93,6 +115,13 @@ export function comoVaGasto(d: DatosGasto) {
   textos.push(lleva.n
     ? `En ${nombre} llevas **${pesos(lleva.total)}** este mes (${veces(lleva.n)}${cuandoFue ? `; la última, ${cuandoFue}` : ""}).`
     : `En ${nombre} no llevas gastos este mes${cuandoFue ? ` (la última vez fue ${cuandoFue})` : ""}.`);
+  if (d.recurrente && d.recurrente.cada_dias > 0) {
+    const r = d.recurrente, ritmo = ritmoDe(r.cada_dias), falta = n(d.hoy, r.siguiente);
+    const monto = r.monto > 0 ? `, de unos ${pesos(r.monto)}` : "";
+    textos.push(`Es un gasto **${ritmo.es}**${r.seguidos > 0 ? ` (${r.seguidos} ${ritmo.racha[r.seguidos === 1 ? 0 : 1]})` : ""}: ` + (falta < 0
+      ? `el siguiente se esperaba ${falta === -1 ? "ayer" : `hace ${-falta} días`}${monto}, y no está registrado.`
+      : `el siguiente se espera ${falta === 0 ? "hoy" : falta === 1 ? "mañana" : `en ${falta} días`}${monto}.`));
+  }
   if (hayComparacion) {
     const porMes = filas.map((f) => `${nombreMes(f.mes)} ${pesos(f.aFecha.total)}`).join(", ");
     // El 31 (o el último día) ya se compara con los meses completos
@@ -104,7 +133,7 @@ export function comoVaGasto(d: DatosGasto) {
       (parecido ? ": vas igual que siempre." : `: vas **${pesos(Math.abs(diferencia))} ${diferencia > 0 ? "arriba" : "abajo"}**.`));
     if (incompleto) textos.push(`Ojo: ${nombreMes(incompleto)} está incompleto, empezaste a registrar el ${Number(incompleto.slice(8, 10))}.`);
     if (dia < diasDe(mes) && Math.round(cierre) > Math.round(lleva.total)) {
-      textos.push(`Si lo que falta del mes es como siempre, cerrarías cerca de **${pesos(cierre)}**; lo normal son ${pesos(normalMes)} al mes.`);
+      textos.push(`${rec ? `Con lo que se espera de aquí a fin de mes` : "Si lo que falta del mes es como siempre"}, cerrarías cerca de **${pesos(cierre)}**; lo normal son ${pesos(normalMes)} al mes.`);
     }
     if (todas.length > filas.length) {
       const primero = todas.at(-1)!.mes, anio = primero.slice(0, 4) !== mes.slice(0, 4) ? ` de ${primero.slice(0, 4)}` : "";
@@ -124,7 +153,7 @@ export function comoVaGasto(d: DatosGasto) {
     llevas: r0(lleva.total), veces: lleva.n,
     normal_a_esta_fecha: hayComparacion ? r0(normalFecha) : null, diferencia: hayComparacion ? r0(diferencia) : null,
     normal_del_mes: hayComparacion ? r0(normalMes) : null, cierre_estimado: hayComparacion ? r0(cierre) : null,
-    cada_dias: cadaDias, ultimo_dia: ultimo,
+    cada_dias: d.recurrente?.cada_dias || cadaDias, ultimo_dia: ultimo,
     promedio_mensual_de_todos: todas.length ? r0(prom(todas.map((f) => f.completo.total))) : null,
     meses_anteriores: todas.map((f) => ({
       mes: f.mes, a_esta_fecha: r0(f.aFecha.total), veces_a_esta_fecha: f.aFecha.n, mes_completo: r0(f.completo.total), veces_mes_completo: f.completo.n,
@@ -157,5 +186,63 @@ export function graficaGasto(r: ReturnType<typeof comoVaGasto>, hoy: string, tit
     ...(falta ? { estimado: true } : {}),
     // La línea punteada: el promedio por mes completo (con un solo mes sería esa misma barra)
     ...(meses.length > 1 && r.promedio_mensual_de_todos ? { promedio: r.promedio_mensual_de_todos } : {}),
+  };
+}
+
+// Las barras al ritmo del gasto: una por semana si es semanal, por quincena, cada 2 días... La última es el periodo en
+// curso y, si el siguiente pago cae en él, lo que se espera va estimado. null si el ritmo es de cada mes (ahí sirve más
+// graficaGasto, que compara a la misma fecha) o si todavía no hay dos periodos.
+const MAX_BARRAS = 400;
+const DIA_MS = 86_400_000;
+export function graficaRitmo(d: DatosGasto, titulo: string) {
+  const r = d.recurrente;
+  if (!r || !(r.cada_dias > 0) || !d.primeroPedidas) return null;
+  const { unidad, cada, por } = ritmoDe(r.cada_dias);
+  if (unidad === "meses" && cada === 1) return null;
+  const texto = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const mover = (f: string, dias: number) => texto(Date.parse(f) + dias * DIA_MS);
+  const mesMenos = (f: string, k: number) => texto(Date.UTC(Number(f.slice(0, 4)), Number(f.slice(5, 7)) - 1 - k, 1));
+
+  // Los inicios de cada periodo, del actual hacia atrás hasta el que trae el primer gasto
+  const lunes = mover(d.hoy, -((new Date(`${d.hoy}T00:00:00Z`).getUTCDay() + 6) % 7));
+  let inicio = unidad === "semana" ? lunes : unidad === "quincena" ? `${d.hoy.slice(0, 8)}${d.hoy.slice(8) > "15" ? "16" : "01"}`
+    : unidad === "meses" ? mesMenos(d.hoy, cada - 1) : unidad === "anio" ? `${d.hoy.slice(0, 4)}-01-01` : mover(d.hoy, 1 - cada);
+  const anterior = (f: string) => unidad === "semana" ? mover(f, -7) : unidad === "dias" ? mover(f, -cada) : unidad === "meses" ? mesMenos(f, cada)
+    : unidad === "anio" ? `${Number(f.slice(0, 4)) - 1}-01-01` : f.slice(8) === "16" ? `${f.slice(0, 8)}01` : `${mesMenos(f, 1).slice(0, 8)}16`;
+  const fin = unidad === "semana" ? mover(inicio, 6) : unidad === "anio" ? `${d.hoy.slice(0, 4)}-12-31`
+    : unidad === "quincena" && inicio.slice(8) === "01" ? `${d.hoy.slice(0, 8)}15` : unidad === "dias" ? d.hoy : `${d.hoy.slice(0, 8)}${diasDe(d.hoy)}`;
+  const inicios = [inicio];
+  while (inicio > d.primeroPedidas && inicios.length < MAX_BARRAS) inicios.unshift(inicio = anterior(inicio));
+  if (inicios.length < 2) return null;
+
+  const totales = new Array(inicios.length).fill(0);
+  const pedidas = new Set(d.pedidas);
+  for (const g of d.gastos) {
+    if (!pedidas.has(g.categoria) || g.dia > d.hoy || g.dia < inicios[0]) continue;
+    let a = 0, b = inicios.length - 1;
+    while (a < b) { const m = Math.ceil((a + b) / 2); if (inicios[m] <= g.dia) a = m; else b = m - 1; }
+    totales[a] += g.monto;
+  }
+  const valores = totales.map((v) => Math.max(0, Math.round(v)));
+  if (!valores.some((v) => v > 0)) return null;
+
+  const corto = (f: string) => nombreMes(f).slice(0, 3);
+  const varios = inicios[0].slice(0, 4) !== d.hoy.slice(0, 4);
+  const etiquetas = inicios.map((f, i) => {
+    if (unidad === "anio") return f.slice(0, 4);
+    const anio = varios && (i === 0 || inicios[i - 1].slice(0, 4) !== f.slice(0, 4)) ? ` ${f.slice(2, 4)}` : "";
+    return unidad === "meses" ? `${corto(f)}${anio}` : `${Number(f.slice(8, 10))} ${corto(f)}${anio}`;
+  });
+  const espera = r.monto > 0 && r.siguiente <= fin ? Math.round(r.monto) : 0;
+  const previos = totales.slice(0, -1);
+  const promedio = Math.round(previos.reduce((a, b) => a + b, 0) / previos.length);
+  const nombrePor = unidad === "dias" && cada > 1 ? `Cada ${por}` : `Por ${por}`;
+  return {
+    titulo: titulo.slice(0, 80), tipo: "columnas", formato: "mxn", etiquetas,
+    subtitulo: unidad === "meses" ? `Cada ${por}, desde el mes de abajo` : unidad === "anio" || (unidad === "dias" && cada === 1) ? nombrePor : `${nombrePor}, desde la fecha de abajo`,
+    series: [{ nombre: "Gastado", valores }, ...(espera ? [{ nombre: "Se espera", valores: valores.map((_, i) => i === valores.length - 1 ? espera : 0) }] : [])],
+    ...(espera ? { estimado: true } : {}),
+    // Con un solo periodo anterior, el promedio sería esa misma barra
+    ...(previos.length > 1 && promedio > 0 ? { promedio, promedio_por: cada > 1 ? `cada ${por}` : `por ${por}` } : {}),
   };
 }

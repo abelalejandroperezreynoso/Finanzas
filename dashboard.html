@@ -7549,6 +7549,7 @@
                 // Nombre y racha de un patrón. Estaba escrito dos veces —lista y detalle— y las
                 // dos copias arrastraban el mismo plural de más: al número se le pegaba la
                 // terminación entera en vez de la "s", y salía "37 quincenaas seguidaas".
+                // Los mismos cortes están en `ritmoDe` (supabase/functions/asistente/gasto.ts): si cambia uno, cambia el otro.
                 function describirRecurrencia(cat) {
                     const dias = cat.diasRecurrencia;
                     const n = cat.periodosRecurrencia;
@@ -20782,7 +20783,7 @@
                                     }
                                     cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>${leyenda}${ultimos}`;
                                 } else if (m.tipo === 'columnas') {
-                                    // Una barra por mes: sólido lo gastado a esta fecha y claro el resto del mes. La última es
+                                    // Una barra por periodo (semana, quincena... según el ritmo del gasto). Por mes: sólido lo gastado a esta fecha y claro el resto del mes. La última es
                                     // el mes en curso; su resto es estimado y va punteado.
                                     const base = (series[0] && series[0].valores || []).map(v => Math.max(0, Number(v) || 0));
                                     const resto = base.map((v, i) => Math.max(0, Number(series[1] && series[1].valores[i]) || 0));
@@ -20815,7 +20816,7 @@
                                     if (promedio) svg += `<line x1="0" x2="${W}" y1="${piso - alto(promedio)}" y2="${piso - alto(promedio)}" stroke="#e08a2e" stroke-width="1.5" stroke-dasharray="5 4"/>`;
                                     svg += cifras;
                                     const punto = (op, t) => `<span><span class="cg-punto" style="background:${color(0)};opacity:${op}"></span>${escaparHtml(t)}</span>`;
-                                    cuerpo = `${largo ? `<div class="cg-recorrer"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px">${svg}</svg></div>` : `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>`}<div class="cg-leyenda">${punto(1, series[0] ? series[0].nombre : '')}${series[1] ? punto(0.3, series[1].nombre) : ''}${m.estimado ? '<span>~ estimado</span>' : ''}${promedio ? `<span><span class="cg-raya"></span>Promedio ${escaparHtml('$' + Math.round(promedio).toLocaleString('en-US'))}</span>` : ''}</div>`;
+                                    cuerpo = `${largo ? `<div class="cg-recorrer"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px">${svg}</svg></div>` : `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>`}<div class="cg-leyenda">${punto(1, series[0] ? series[0].nombre : '')}${series[1] ? punto(0.3, series[1].nombre) : ''}${m.estimado ? '<span>~ estimado</span>' : ''}${promedio ? `<span><span class="cg-raya"></span>Promedio ${escaparHtml('$' + Math.round(promedio).toLocaleString('en-US') + (m.promedio_por ? ' ' + m.promedio_por : ''))}</span>` : ''}</div>`;
                                 } else {
                                     // Barras horizontales: caben nombres largos en el teléfono y aceptan negativos
                                     const todos = series.flatMap(s => s.valores.map(Number));

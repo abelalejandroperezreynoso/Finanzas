@@ -97,7 +97,9 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   no_disponible): si están apagados y algo va por aviso, lo dice, y `proponer_avisos` deja una
   tarjeta para activarlos o apagarlos (el permiso del iPhone se pide al tocar Confirmar).
   `como_va_gasto` (cálculo puro en `gasto.ts`) contesta cómo va una categoría de gasto, ya escrito: siempre contra los meses
-  anteriores a esta misma fecha (nunca contra meses completos), con el cierre estimado y qué categorías suben. Deja
+  anteriores a esta misma fecha (nunca contra meses completos), con el cierre estimado y qué categorías suben. Dice
+  también su frecuencia, racha y siguiente fecha (las de Recurrentes; `ritmoDe` copia los cortes de `describirRecurrencia`) y la gráfica va a ese
+  ritmo (`graficaRitmo`: por semana, quincena, año, cada N días o cada N meses, hasta 400 barras). Si es mensual o no es recurrente, deja
   sola una gráfica de barras con todos sus meses, sin límite (con más de 6 se recorre de lado; lo normal sale sólo de los 3 recientes, como en el saludo) (`graficaGasto`, tipo `columnas` en la app: sólido a esta fecha, claro el resto del mes, punteado lo
   estimado y una línea punteada en el promedio de todos los meses completos). Otras comparaciones de dinero (tres cantidades o más) llevan barras con `mostrar_grafica`. El mes en que se
   empezó a registrar ya avanzado no se compara (`mesesComparables`, copiada en `dashboard.html`; si cambia una, cambia la

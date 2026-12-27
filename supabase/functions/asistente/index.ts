@@ -18,7 +18,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
-import { comoVaGasto, graficaGasto, mesesComparables, mesesPrevios } from "./gasto.ts";
+import { comoVaGasto, graficaGasto, graficaRitmo, mesesComparables, mesesPrevios } from "./gasto.ts";
 import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
 import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, leerCorrecciones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
@@ -831,8 +831,8 @@ const HERRAMIENTAS: Json[] = [
   {
     name: "como_va_gasto",
     description:
-      "Cómo va el gasto de este mes en una categoría: cuánto lleva, contra los meses anteriores a esta misma fecha, con cuánto cerraría, cada cuánto gasta y qué categorías " +
-      "son las que más suben en el mes. Trae la respuesta ya escrita y deja sola una gráfica de barras con todos sus meses. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
+      "Cómo va el gasto de este mes en una categoría: cuánto lleva, contra los meses anteriores a esta misma fecha, con cuánto cerraría, su frecuencia (la de Recurrentes) y cuándo toca el siguiente, y qué categorías " +
+      "son las que más suben en el mes. Trae la respuesta ya escrita y deja sola una gráfica de barras a su ritmo (por semana si es semanal, por mes si es mensual...). Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
     input_schema: {
       type: "object",
       properties: { categoria_ids: { type: "array", items: { type: "string" }, description: "Id de la categoría de gasto; varias sólo si son lo mismo en distintas cuentas (Gasolina de dos cuentas) o si preguntó por todas ellas" } },
@@ -4208,16 +4208,20 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         await Promise.all([leer(pedidas, null), leer(delTotal.filter((id) => !pedidas.includes(id)), `${mesesPrevios(hoyL)[2]}-01`)]);
       } catch (e) { return { texto: `Error: ${(e as Error).message}`, error: true }; }
       const [primerGasto, primeroPedidas] = await Promise.all([primerDiaGasto(sb, delTotal.length ? delTotal : pedidas, zona), primerDiaGasto(sb, pedidas, zona)]);
-      const datosGasto = { hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas };
+      // Su frecuencia, la de la pantalla Recurrentes. Varias categorías juntas no tienen un solo ritmo
+      const patron = pedidas.length === 1 ? (zona.recurrentes ?? []).find((r: Json) => r.categoria_id === pedidas[0] && r.cada_dias > 0) : null;
+      const datosGasto = { recurrente: patron ?? null, hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas };
       const resultado = comoVaGasto(datosGasto);
-      const grafica = zona.conGraficas ? graficaGasto(resultado, hoyL, pedidas.map((id) => catalogo.etiqueta[id] ?? id).join(" y "), zona.conColumnas === true) : null;
+      const tituloGasto = pedidas.map((id) => catalogo.etiqueta[id] ?? id).join(" y ");
+      const grafica = !zona.conGraficas ? null
+        : (zona.conColumnas ? graficaRitmo(datosGasto, tituloGasto) : null) ?? graficaGasto(resultado, hoyL, tituloGasto, zona.conColumnas === true);
       if (!grafica) return { texto: recortar(resultado) };
       listas.push({ grafica });
       return {
         texto: recortar({
           ...comoVaGasto({ ...datosGasto, conGrafica: true }),
           nota: "Contesta con respuesta tal cual: todos sus renglones, en su orden y con sus palabras, sin pasarla a lista ni quitar ninguno. " +
-            "La gráfica de barras con cada mes ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas las cifras de cada mes.",
+            "La gráfica de barras (al ritmo del gasto: por semana, por mes...) ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas sus cifras.",
         }),
       };
     }
