@@ -11,6 +11,7 @@ export type DatosGasto = {
   etiqueta: Record<string, string>;
   primerGasto: string | null;        // primer día con un gasto registrado en la app
   primeroPedidas: string | null;     // primer día con un gasto en las categorías pedidas
+  conGrafica?: boolean;              // las cifras de cada mes ya se ven en las barras: no van en el texto
 };
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -87,7 +88,7 @@ export function comoVaGasto(d: DatosGasto) {
     const enteros = filas.every((f) => dia >= diasDe(f.mes));
     if (!lleva.total && !normalFecha) textos.push("A esta fecha tampoco llevabas nada en los meses anteriores.");
     else textos.push((filas.length > 1
-      ? `${enteros ? "En" : `Al día ${dia} de`} los meses anteriores ${enteros ? "gastaste" : "llevabas"} en promedio **${pesos(normalFecha)}** (${porMes})`
+      ? `${enteros ? "En" : `Al día ${dia} de`} los meses anteriores ${enteros ? "gastaste" : "llevabas"} en promedio **${pesos(normalFecha)}**${d.conGrafica ? "" : ` (${porMes})`}`
       : `${enteros ? "En" : `Al día ${dia} de`} ${nombreMes(filas[0].mes)} ${enteros ? "gastaste" : "llevabas"} **${pesos(normalFecha)}**`) +
       (parecido ? ": vas igual que siempre." : `: vas **${pesos(Math.abs(diferencia))} ${diferencia > 0 ? "arriba" : "abajo"}**.`));
     if (incompleto) textos.push(`Ojo: ${nombreMes(incompleto)} está incompleto, empezaste a registrar el ${Number(incompleto.slice(8, 10))}.`);
@@ -114,5 +115,25 @@ export function comoVaGasto(d: DatosGasto) {
     })),
     gasto_total_del_mes: { llevas: r0(totalMes), normal_a_esta_fecha: r0(totalNormal) },
     lo_que_mas_sube: suben.map((x) => ({ categoria: x.categoria, llevas: r0(x.llevas), normal_a_esta_fecha: r0(x.normal), sube: r0(x.sube) })),
+  };
+}
+
+// Las barras de la respuesta, una por mes: lo gastado a esta fecha y, encima, el resto del mes (en el actual, lo que
+// se estima). Sin columnas (app vieja), sólo lo de a esta fecha. null si no hay con qué comparar.
+export function graficaGasto(r: ReturnType<typeof comoVaGasto>, hoy: string, titulo: string, columnas: boolean) {
+  const dia = Number(hoy.slice(8, 10));
+  const corto = (m: string) => { const n = nombreMes(m).slice(0, 3); return n[0].toUpperCase() + n.slice(1); };
+  const meses = [...r.meses_anteriores].reverse();
+  const aFecha = [...meses.map((m) => m.a_esta_fecha), r.llevas].map((v) => Math.max(0, v));
+  const resto = [...meses.map((m) => m.mes_completo - m.a_esta_fecha), (r.cierre_estimado ?? r.llevas) - r.llevas].map((v) => Math.max(0, v));
+  if (!meses.length || ![...aFecha, ...resto].some((v) => v > 0)) return null;
+  const base = { titulo: titulo.slice(0, 80), formato: "mxn", etiquetas: [...meses.map((m) => corto(m.mes)), corto(hoy)] };
+  const alDia = `Al día ${dia}`;
+  if (!columnas) return { ...base, subtitulo: `${alDia} de cada mes`, tipo: "barras", series: [{ nombre: alDia, valores: aFecha }] };
+  const falta = resto.at(-1)! > 0;
+  return {
+    ...base, tipo: "columnas",
+    series: [{ nombre: alDia, valores: aFecha }, ...(resto.some((v) => v > 0) ? [{ nombre: "Resto del mes", valores: resto }] : [])],
+    ...(falta ? { estimado: true } : {}),
   };
 }

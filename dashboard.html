@@ -20776,6 +20776,29 @@
                                         if (partes.length) ultimos = `<div class="cg-leyenda">${partes.map(t => `<span>${t}</span>`).join('')}</div>`;
                                     }
                                     cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>${leyenda}${ultimos}`;
+                                } else if (m.tipo === 'columnas') {
+                                    // Una barra por mes: sólido lo gastado a esta fecha y claro el resto del mes. La última es
+                                    // el mes en curso; su resto es estimado y va punteado.
+                                    const base = (series[0] && series[0].valores || []).map(v => Math.max(0, Number(v) || 0));
+                                    const resto = base.map((v, i) => Math.max(0, Number(series[1] && series[1].valores[i]) || 0));
+                                    const tope = Math.max(...base.map((v, i) => v + resto[i]), 1);
+                                    const W = 340, H = 190, arr = 20, piso = H - 24;
+                                    const paso = W / Math.max(1, etiquetas.length), ancho = Math.min(58, paso * 0.62);
+                                    const alto = v => v / tope * (piso - arr);
+                                    const cifra = v => escaparHtml('$' + Math.round(v).toLocaleString('en-US'));
+                                    let svg = `<line x1="0" x2="${W}" y1="${piso}" y2="${piso}" stroke="#e3e1d8" stroke-width="1"/>`;
+                                    etiquetas.forEach((e, i) => {
+                                        const cx = paso * (i + 0.5), x = cx - ancho / 2, hb = alto(base[i]), hr = alto(resto[i]);
+                                        const actual = i === etiquetas.length - 1, estimado = actual && m.estimado;
+                                        if (hr > 0) svg += `<rect x="${x}" y="${piso - hb - hr}" width="${ancho}" height="${hr}" rx="3" fill="${color(0)}" fill-opacity="${estimado ? 0.08 : 0.25}"${estimado ? ` stroke="${color(0)}" stroke-opacity="0.6" stroke-dasharray="3 3"` : ''}/>`;
+                                        if (hb > 0) svg += `<rect x="${x}" y="${piso - hb}" width="${ancho}" height="${hb}" rx="3" fill="${color(0)}"/>`;
+                                        // Arriba, el mes completo; dentro de lo sólido, lo de a esta fecha (si cabe)
+                                        svg += `<text x="${cx}" y="${piso - hb - hr - 6}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${estimado ? '#8a8880' : '#141413'}">${estimado ? '~' : ''}${cifra(base[i] + resto[i])}</text>`;
+                                        if (hr > 0 && hb >= 18) svg += `<text x="${cx}" y="${piso - hb + 14}" text-anchor="middle" font-size="11" font-weight="600" fill="#ffffff">${cifra(base[i])}</text>`;
+                                        svg += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="12" ${actual ? 'font-weight="600" fill="#141413"' : 'fill="#8a8880"'}>${escaparHtml(e)}</text>`;
+                                    });
+                                    const punto = (op, t) => `<span><span class="cg-punto" style="background:${color(0)};opacity:${op}"></span>${escaparHtml(t)}</span>`;
+                                    cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg><div class="cg-leyenda">${punto(1, series[0] ? series[0].nombre : '')}${series[1] ? punto(0.3, series[1].nombre) : ''}${m.estimado ? '<span>~ estimado</span>' : ''}</div>`;
                                 } else {
                                     // Barras horizontales: caben nombres largos en el teléfono y aceptan negativos
                                     const todos = series.flatMap(s => s.valores.map(Number));
@@ -21277,7 +21300,7 @@
                                     const estadoAvisos = await estadoAvisosTelefono();
                                     const { data, error } = await clienteSupabase.functions.invoke('asistente', {
                                         signal: controladorChat.signal,
-                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_regiones: true, con_seguir: true, con_bloques: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
+                                        body: { modo: 'chat', mensajes: chatApi, desfase: new Date().getTimezoneOffset(), modelo: modeloAsistente(), con_hora: true, con_listas: true, con_graficas: true, con_dispersion: true, con_columnas: true, con_inversion: true, con_altas: true, con_por_nombre: true, con_mover_a_nueva: true, con_inversion_nueva: true, con_mover_bloque: true, con_recordatorios: true, con_borrar: true, con_avisos: true, avisos: estadoAvisos, con_prioridades: true, con_omitir: true, con_no_recurrente: true, con_activar_predicciones: true, con_borrar_todo: true, con_clasificacion: true, con_pesos: true, con_regiones: true, con_seguir: true, con_bloques: true, recurrentes: recurrentesParaAsistente(), plan: planIaVigente() }
                                     });
                                     if (error) {
                                         let cuerpo = {};

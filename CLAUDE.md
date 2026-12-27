@@ -97,7 +97,9 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   no_disponible): si están apagados y algo va por aviso, lo dice, y `proponer_avisos` deja una
   tarjeta para activarlos o apagarlos (el permiso del iPhone se pide al tocar Confirmar).
   `como_va_gasto` (cálculo puro en `gasto.ts`) contesta cómo va una categoría de gasto, ya escrito: siempre contra los meses
-  anteriores a esta misma fecha (nunca contra meses completos), con el cierre estimado y qué categorías suben. El mes en que se
+  anteriores a esta misma fecha (nunca contra meses completos), con el cierre estimado y qué categorías suben. Deja
+  sola una gráfica de barras por mes (`graficaGasto`, tipo `columnas` en la app: sólido a esta fecha, claro el resto del mes y punteado lo
+  estimado). Otras comparaciones de dinero (tres cantidades o más) llevan barras con `mostrar_grafica`. El mes en que se
   empezó a registrar ya avanzado no se compara (`mesesComparables`, copiada en `dashboard.html`; si cambia una, cambia la
   otra); igual en `pronostico_mes` y en el saludo del chat, que dice las cifras y lo que más subió.
   `pronostico_mes` pronostica sólo con la lista de Recurrentes que detecta la app (sin promedios ni IA) y trae el desglose exacto de cómo pasa el saldo de hoy a su punto más bajo (el

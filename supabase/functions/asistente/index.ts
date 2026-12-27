@@ -18,7 +18,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
-import { comoVaGasto, mesesComparables, mesesPrevios } from "./gasto.ts";
+import { comoVaGasto, graficaGasto, mesesComparables, mesesPrevios } from "./gasto.ts";
 import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
 import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, leerCorrecciones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
@@ -832,7 +832,7 @@ const HERRAMIENTAS: Json[] = [
     name: "como_va_gasto",
     description:
       "Cómo va el gasto de este mes en una categoría: cuánto lleva, contra los meses anteriores a esta misma fecha, con cuánto cerraría, cada cuánto gasta y qué categorías " +
-      "son las que más suben en el mes. Trae la respuesta ya escrita. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
+      "son las que más suben en el mes. Trae la respuesta ya escrita y deja sola una gráfica de barras por mes. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
     input_schema: {
       type: "object",
       properties: { categoria_ids: { type: "array", items: { type: "string" }, description: "Id de la categoría de gasto; varias sólo si son lo mismo en distintas cuentas (Gasolina de dos cuentas) o si preguntó por todas ellas" } },
@@ -1319,6 +1319,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // conListas: la app sabe pintar la tarjeta de mostrar_movimientos (las viejas no la ven)
 // conGraficas: la app sabe dibujar la tarjeta de mostrar_grafica
 // conDispersion: la app sabe dibujar la gráfica de puntos (relacion_salud)
+// conColumnas: la app sabe dibujar las barras por mes de como_va_gasto
 // conInversion: la app sabe aplicar propuestas de inversión
 // conAltas: la app sabe crear cuentas y categorías propuestas y cambiar el saldo inicial
 // conPorNombre: la app sabe registrar un movimiento en una categoría propuesta que aún no existe
@@ -1337,7 +1338,7 @@ const textoVocabulario = (k: Catalogo, paraReceta = false) => {
 // los ajustes del teléfono) o no_disponible (en iPhone, la app no se abrió desde la pantalla de inicio)
 // telefonosConAvisos: cuántos teléfonos del usuario los tienen activados (éste incluido)
 // recurrentes: las recurrencias que la app ya detectó (pantalla Recurrentes), con sus próximas fechas
-type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conRegiones?: boolean; conSeguir?: boolean; conBloques?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
+type Zona = { desfase: number; conHora?: boolean; conListas?: boolean; conGraficas?: boolean; conDispersion?: boolean; conColumnas?: boolean; conInversion?: boolean; conAltas?: boolean; conPorNombre?: boolean; conMoverANueva?: boolean; conInversionNueva?: boolean; conMoverBloque?: boolean; conRecordatorios?: boolean; conBorrar?: boolean; conAvisos?: boolean; avisos?: string; conPrioridades?: boolean; conOmitir?: boolean; conNoRecurrente?: boolean; conActivarPredicciones?: boolean; conBorrarTodo?: boolean; conClasificacion?: boolean; conPesos?: boolean; conRegiones?: boolean; conSeguir?: boolean; conBloques?: boolean; telefonosConAvisos?: number; recurrentes?: Json[]; plan?: Json };
 const ESTADOS_AVISOS = ["activos", "apagados", "negados", "no_disponible"];
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 function limpiarRecurrentes(lista: unknown): Json[] | undefined {
@@ -4201,10 +4202,16 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         if (!data || data.length < 1000) break;
       }
       const [primerGasto, primeroPedidas] = await Promise.all([primerDiaGasto(sb, delTotal.length ? delTotal : pedidas, zona), primerDiaGasto(sb, pedidas, zona)]);
+      const datosGasto = { hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas };
+      const resultado = comoVaGasto(datosGasto);
+      const grafica = zona.conGraficas ? graficaGasto(resultado, hoyL, pedidas.map((id) => catalogo.etiqueta[id] ?? id).join(" y "), zona.conColumnas === true) : null;
+      if (!grafica) return { texto: recortar(resultado) };
+      listas.push({ grafica });
       return {
-        texto: recortar(comoVaGasto({
-          hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas,
-        })),
+        texto: recortar({
+          ...comoVaGasto({ ...datosGasto, conGrafica: true }),
+          nota: "La gráfica de barras con cada mes ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas las cifras de cada mes.",
+        }),
       };
     }
     case "flujo_mensual": {
@@ -5073,7 +5080,7 @@ const SISTEMA_CHAT = (hoy: string, usd: number | null) => `Eres el asistente de 
 Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCercano(hoy)}.
 
 # Cómo respondes
-- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas. Para saber si dos cosas de Salud se relacionan ("¿con más OC hay menos migraña?") usa relacion_salud, no una gráfica de líneas. Después de la gráfica no ofrezcas otras versiones en el texto ("dímelo", "si quieres…"): si vale la pena otra medida u otro periodo, ofrécelo con preguntar_al_usuario.
+- En español de México, de tú (nunca voseo: "pagas", no "pagás"), claro y breve, como en un chat. No supongas su género: "Te doy la bienvenida", no "Bienvenido". Listas cortas si ayudan y **negritas** para las cifras clave. Nunca escribas tablas: para enseñar movimientos usa mostrar_movimientos. Sí puedes hacer gráficas: si pide una, o si algo se compara mejor viéndolo, usa mostrar_grafica con los números que trajeron las herramientas. Cuando su pregunta se conteste comparando tres o más cantidades de dinero (en qué gasta más, cuánto gastó o le quedó cada mes, cuánto debe a cada quien), agrega siempre las barras aunque no las pida, y en el texto di sólo la conclusión, sin repetir cada cifra. No la pongas para un solo dato, al registrar algo ni en lo de "Bajo control" (como_va_gasto ya pone la suya). Para saber si dos cosas de Salud se relacionan ("¿con más OC hay menos migraña?") usa relacion_salud, no una gráfica de líneas. Después de la gráfica no ofrezcas otras versiones en el texto ("dímelo", "si quieres…"): si vale la pena otra medida u otro periodo, ofrécelo con preguntar_al_usuario.
 - Fechas como se dicen, contando desde hoy: hoy, ayer, antier, mañana, "el sábado" (en los últimos o próximos 6 días), "el lunes pasado", "la semana pasada", "este mes", "el mes pasado", "el 28 del mes pasado". La fecha completa sólo si es de hace más de dos meses o si la pide.
 - No le repitas las descripciones de sus cuentas o categorías: son contexto para ti y ya sabe qué son.
 - La descripción de una categoría o cuenta dice qué es y qué entra ("Suscripciones de streaming: Netflix, HBO, Apple TV"). Se guarda fija y nadie la actualiza, así que nunca lleva datos que cambian con el tiempo: últimos cargos, montos o rangos recientes, cuánto lleva pagado, la prioridad (tiene su propio campo); esas cifras las sacas de los movimientos. Sí conserva los datos fijos que dio el usuario y le sirven: condiciones de un plan o crédito (mensualidad, plazo, desde cuándo), para qué es, su meta. Al corregir una descripción quita sólo lo que cambia y deja lo demás tal cual.
@@ -5906,7 +5913,7 @@ Deno.serve(async (req) => {
     const historial: Json[] = Array.isArray(entrada.mensajes) ? entrada.mensajes : [];
     if (historial.length === 0) return responder({ error: "No hay mensaje." }, 400);
 
-    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conRegiones: entrada.con_regiones === true, conSeguir: entrada.con_seguir === true, conBloques: entrada.con_bloques === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
+    const zona: Zona = { desfase: Number.isFinite(Number(entrada.desfase)) ? Number(entrada.desfase) : 360, conHora: entrada.con_hora === true, conListas: entrada.con_listas === true, conGraficas: entrada.con_graficas === true, conDispersion: entrada.con_dispersion === true, conColumnas: entrada.con_columnas === true, conInversion: entrada.con_inversion === true, conAltas: entrada.con_altas === true, conPorNombre: entrada.con_por_nombre === true, conMoverANueva: entrada.con_mover_a_nueva === true, conInversionNueva: entrada.con_inversion_nueva === true, conMoverBloque: entrada.con_mover_bloque === true, conRecordatorios: entrada.con_recordatorios === true, conBorrar: entrada.con_borrar === true, conAvisos: entrada.con_avisos === true, conPrioridades: entrada.con_prioridades === true, conOmitir: entrada.con_omitir === true, conNoRecurrente: entrada.con_no_recurrente === true, conActivarPredicciones: entrada.con_activar_predicciones === true, conBorrarTodo: entrada.con_borrar_todo === true, conClasificacion: entrada.con_clasificacion === true, conPesos: entrada.con_pesos === true, conRegiones: entrada.con_regiones === true, conSeguir: entrada.con_seguir === true, conBloques: entrada.con_bloques === true, avisos: ESTADOS_AVISOS.includes(String(entrada.avisos)) ? String(entrada.avisos) : undefined, recurrentes: limpiarRecurrentes(entrada.recurrentes), plan: limpiarPlan(entrada.plan) };
     const hoy = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
     const nuevos: Json[] = [];
     const propuestas: Json[] = [];
