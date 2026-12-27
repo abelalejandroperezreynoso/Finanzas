@@ -4216,7 +4216,8 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       return {
         texto: recortar({
           ...comoVaGasto({ ...datosGasto, conGrafica: true }),
-          nota: "La gráfica de barras con cada mes ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas las cifras de cada mes.",
+          nota: "Contesta con respuesta tal cual: todos sus renglones, en su orden y con sus palabras, sin pasarla a lista ni quitar ninguno. " +
+            "La gráfica de barras con cada mes ya se ve en una tarjeta: no llames a mostrar_grafica para esto, no la anuncies ni repitas las cifras de cada mes.",
         }),
       };
     }
