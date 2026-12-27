@@ -96,6 +96,10 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   La app le dice cómo están los avisos del teléfono (`avisos`: activos, apagados, negados o
   no_disponible): si están apagados y algo va por aviso, lo dice, y `proponer_avisos` deja una
   tarjeta para activarlos o apagarlos (el permiso del iPhone se pide al tocar Confirmar).
+  `como_va_gasto` (cálculo puro en `gasto.ts`) contesta cómo va una categoría de gasto, ya escrito: siempre contra los meses
+  anteriores a esta misma fecha (nunca contra meses completos), con el cierre estimado y qué categorías suben. El mes en que se
+  empezó a registrar ya avanzado no se compara (`mesesComparables`, copiada en `dashboard.html`; si cambia una, cambia la
+  otra); igual en `pronostico_mes` y en el saludo del chat, que dice las cifras y lo que más subió.
   `pronostico_mes` pronostica sólo con la lista de Recurrentes que detecta la app (sin promedios ni IA) y trae el desglose exacto de cómo pasa el saldo de hoy a su punto más bajo (el
   modelo no suma) y marca lo vencido (esperado y sin registrar); si no llega al ingreso, trae además la
   respuesta de "Ver soluciones" ya escrita (`control.ts`: qué se espera, cuánto falta, el plan y lo vencido); `proponer_omitir_pago` deja de

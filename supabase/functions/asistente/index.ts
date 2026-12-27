@@ -18,6 +18,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resumenOrden, revisarOrden } from "./orden.ts";
 import { COLUMNAS_ANUAL, loQueVa, resumenAnual, resumenSegmentos } from "./empresa.ts";
 import { respuestaRecuperarControl } from "./control.ts";
+import { comoVaGasto, mesesComparables, mesesPrevios } from "./gasto.ts";
 import { pareceRegion, regionesDeXbrl, segmentosDeXbrl } from "./sec.ts";
 import { CORRECCIONES_REGIONES, REGIONES, SIN_DESGLOSE, calcularRegiones, leerCorrecciones, limpiarReceta, listadoRegiones, pesosAMano, revisarListadoRegiones, textoRegiones } from "./regiones.ts";
 import { aCien, agendaReportes, calcularPesos, CORRECCIONES_SECTORES, divisionDe, divisionesDe, listadoSectores, pesosVigentes, proximosReportes, revisarListado, textoReportes, type Receta, type Segmentos, ultimosSegmentos } from "./pesos.ts";
@@ -137,7 +138,8 @@ const HERRAMIENTAS: Json[] = [
   },
   {
     name: "resumen_por_categoria",
-    description: "Suma los movimientos por categoría entre dos fechas (AAAA-MM-DD, inclusivas). Devuelve una tabla: categoría, tipo, total y número de movimientos. Útil para análisis de gasto.",
+    description: "Suma los movimientos por categoría entre dos fechas (AAAA-MM-DD, inclusivas). Devuelve una tabla: categoría, tipo, total y número de movimientos. " +
+      "Para saber cómo va el gasto en una categoría usa como_va_gasto: un mes a medias no se compara con meses completos.",
     input_schema: {
       type: "object",
       properties: { desde: { type: "string" }, hasta: { type: "string" } },
@@ -827,6 +829,18 @@ const HERRAMIENTAS: Json[] = [
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "como_va_gasto",
+    description:
+      "Cómo va el gasto de este mes en una categoría: cuánto lleva, contra los meses anteriores a esta misma fecha, con cuánto cerraría, cada cuánto gasta y qué categorías " +
+      "son las que más suben en el mes. Trae la respuesta ya escrita. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
+    input_schema: {
+      type: "object",
+      properties: { categoria_ids: { type: "array", items: { type: "string" }, description: "Id de la categoría de gasto; varias sólo si son lo mismo en distintas cuentas (Gasolina de dos cuentas) o si preguntó por todas ellas" } },
+      required: ["categoria_ids"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "flujo_mensual",
     description:
       "Cuánto le quedó al usuario mes por mes: ingresos, gastos y lo que queda (ingresos menos gastos), más lo que se movió en deudas, préstamos e inversiones " +
@@ -948,6 +962,17 @@ function flujoPorMes(regs: Json[], tipoDe: (r: Json) => string | undefined, zona
     m.mes, Math.round(m.ingresos), Math.round(m.gastos), Math.round(m.ingresos - m.gastos),
     Math.round(m.deudas), Math.round(m.prestamos), Math.round(m.inversiones),
   ]);
+}
+// Las categorías de gasto de las cuentas que suman al total
+const gastosDelTotal = (k: Catalogo): string[] => {
+  const cuentas = new Set(k.cuentas.filter((c: Json) => c.incluir_en_total !== false).map((c: Json) => String(c.id)));
+  return k.categorias.filter((c: Json) => c.tipo === "gasto" && cuentas.has(String(c.cuenta_id))).map((c: Json) => String(c.id));
+};
+// El primer día con un gasto en esas categorías: el mes en que se empezó a registrar no se compara
+async function primerDiaGasto(sb: SupabaseClient, ids: string[], zona: Zona): Promise<string | null> {
+  if (!ids.length) return null;
+  const { data } = await sb.from("registros").select("fecha").in("categoria_id", ids).lt("monto", 0).order("fecha").limit(1);
+  return data?.length ? fechaLocal((data[0] as Json).fecha, zona).slice(0, 10) : null;
 }
 const COLUMNAS_FLUJO = ["mes", "ingresos", "gastos", "queda", "deudas", "prestamos", "inversiones"];
 
@@ -3866,13 +3891,14 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const ym = (a: number, m: number) => { const d = new Date(Date.UTC(a, m - 1, 1)); return d.toISOString().slice(0, 7); };
       const diasDe = (clave: string) => new Date(Date.UTC(Number(clave.slice(0, 4)), Number(clave.slice(5, 7)), 0)).getUTCDate();
       const mesActual = ym(anio, mes);
-      const previos = [1, 2, 3].map((k) => ym(anio, mes - k));
+      // Sin el mes en que empezó a registrar a medias: bajaba lo normal y parecía que gastaba de más
+      const previos = mesesComparables(mesesPrevios(hoyL), await primerDiaGasto(sb, gastosDelTotal(catalogo), zona));
       const diasMes = diasDe(mesActual);
 
       const movs: Json[] = [];
       for (let desde = 0; ; desde += 1000) {
         const { data, error } = await sb.from("registros").select("fecha, monto, categoria_id")
-          .in("categoria_id", cats.map((c: Json) => c.id)).gte("fecha", inicioDeDia(`${previos[2]}-01`, zona))
+          .in("categoria_id", cats.map((c: Json) => c.id)).gte("fecha", inicioDeDia(`${previos[previos.length - 1]}-01`, zona))
           .order("fecha").range(desde, desde + 999);
         if (error) return { texto: `Error: ${error.message}`, error: true };
         movs.push(...(data ?? []));
@@ -4151,6 +4177,34 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
             "respuesta: la respuesta completa a cómo recuperar el control, ya escrita con estas cifras. " +
             "Incluye deudas, préstamos e inversiones de esas cuentas.",
         }),
+      };
+    }
+    case "como_va_gasto": {
+      const pedidas = [...new Set((Array.isArray(entrada.categoria_ids) ? entrada.categoria_ids : []).map(String))] as string[];
+      if (!pedidas.length) return { texto: "Falta categoria_ids.", error: true };
+      const noGasto = pedidas.filter((id) => catalogo.tipo[id] !== "gasto");
+      if (noGasto.length) return { texto: `No son categorías de gasto: ${noGasto.map((id) => catalogo.etiqueta[id] ?? id).join(", ")}.`, error: true };
+      const hoyL = fechaLocal(new Date().toISOString(), zona).slice(0, 10);
+      const delTotal = gastosDelTotal(catalogo);
+      // Lo que se repite cada más de mes y medio (un seguro anual) no es lo que "sube" en un mes
+      const esporadicas = new Set((zona.recurrentes ?? []).filter((r: Json) => r.cada_dias > 45).map((r: Json) => String(r.categoria_id)));
+      const ids = [...new Set([...pedidas, ...delTotal])];
+      const gastos: { dia: string; monto: number; categoria: string }[] = [];
+      for (let desde = 0; ; desde += 1000) {
+        const { data, error } = await sb.from("registros").select("fecha, monto, categoria_id").in("categoria_id", ids)
+          .gte("fecha", inicioDeDia(`${mesesPrevios(hoyL)[2]}-01`, zona)).order("fecha").order("id").range(desde, desde + 999);
+        if (error) return { texto: `Error: ${error.message}`, error: true };
+        (data ?? []).forEach((r: Json) => {
+          const monto = -(Number(r.monto) || 0);
+          if (monto) gastos.push({ dia: fechaLocal(r.fecha, zona).slice(0, 10), monto, categoria: String(r.categoria_id) });
+        });
+        if (!data || data.length < 1000) break;
+      }
+      const [primerGasto, primeroPedidas] = await Promise.all([primerDiaGasto(sb, delTotal.length ? delTotal : pedidas, zona), primerDiaGasto(sb, pedidas, zona)]);
+      return {
+        texto: recortar(comoVaGasto({
+          hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas,
+        })),
       };
     }
     case "flujo_mensual": {
@@ -5133,7 +5187,8 @@ Si hasta_el_ingreso trae respuesta, contesta con ella tal cual, en su mismo orde
 3. Cómo queda si lo hace: con plan, termina con plan.cierre tal cual. Para cada pago usa su cuando ("hoy", "mañana", "el 8"). No hagas otras cuentas.
 Si pregunta qué gastos lo llevan a esa cifra o por qué llega así, contesta con hasta_el_ingreso.desglose tal cual: un renglón por movimiento (concepto, monto y cuándo), del más grande al más chico, y termina con su saldo_ese_dia. No sumes nada ni agregues lo que ya gastó: eso ya está restado en el saldo de hoy.
 Un pago vencido es uno que la app esperaba (se_esperaba) y no está registrado: dilo así ("Intereses Jalos: se esperaba el 2 y no lo tienes registrado"). No supongas si ya lo pagó; dile que si ya lo pagó lo registre, y si esta vez no toca, que te lo diga: entonces propón proponer_omitir_pago. Si dice que es esporádico o que nunca lo tiene contemplado, propón proponer_no_recurrente.
-Nada de repasar categorías, explicar cálculos, hablar de metas ni dar contexto que no cambie lo que tiene que hacer. No digas el nivel ni frases como "estás fuera de control": di el problema. Antes de interpretar una categoría, lee su descripción.
+Si pregunta cómo va en una categoría de gasto ("¿cómo va la gasolina?"), llama a como_va_gasto y contesta con su respuesta tal cual, sin agregar cálculos, ritmos, proyecciones ni conclusiones tuyas; si preguntó algo más puntual, con el dato que lo contesta. Si esa categoría está en varias cuentas, pásalas juntas. Nunca compares lo que lleva del mes con meses completos: siempre a la misma fecha. Si dices que algo sube o baja, di qué categorías y cuánto (lo_que_mas_sube), nunca "otras categorías".
+Al contestar cómo va en general: nada de repasar categorías, explicar cálculos, hablar de metas ni dar contexto que no cambie lo que tiene que hacer. No digas el nivel ni frases como "estás fuera de control": di el problema. Antes de interpretar una categoría, lee su descripción.
 Ejemplo de respuesta completa (no llega a la quincena):
 "Con $3,100 no llegas a la quincena del 15: te faltan $650.
 1. Pasa la aportación de $1,500 a tu inversión del día 10 para después del 15.

@@ -20221,13 +20221,15 @@
                                 inicio.addEventListener('touchcancel', soltar, { passive: true });
                             })();
 
-                            function resumirMesReporte(ym) {
+                            // hastaDia: sólo lo de esos primeros días del mes, para comparar a la misma fecha
+                            function resumirMesReporte(ym, hastaDia = 31) {
                                 const cuentasActivas = new Set((datosCuentas || []).filter(c => c.incluir_en_total !== false).map(c => String(c.id)));
                                 const catPorId = {};
                                 (datosCategorias || []).forEach(c => { catPorId[String(c.id)] = c; });
                                 const r = { ingresos: 0, gastos: 0, porCategoria: {}, vecesPorCategoria: {}, porPrioridad: {}, otros: {}, movimientos: 0 };
                                 (datosUsoCompleto || []).forEach(u => {
-                                    if (!u.fecha || obtenerFechaLocalCortada(u.fecha).slice(0, 7) !== ym) return;
+                                    const dia = obtenerFechaLocalCortada(u.fecha);
+                                    if (dia.slice(0, 7) !== ym || Number(dia.slice(8, 10)) > hastaDia) return;
                                     const cat = catPorId[String(u.categoria_id)];
                                     if (!cat || !cuentasActivas.has(String(cat.cuenta_id))) return;
                                     const monto = parseFloat(u.monto) || 0;
@@ -21405,17 +21407,40 @@
                             // Cómo van las finanzas, para que el saludo no diga "todo tranquilo" cuando no lo está.
                             // Mira el saldo total, el mes en curso y los tres meses anteriores (sólo cuentas que
                             // suman al total). Devuelve el problema más serio con su frase, o null si todo va bien.
+                            // Con qué meses se compara: sin el mes en que se empezó a registrar ya avanzado (la misma regla de
+                            // `mesesComparables` en supabase/functions/asistente/gasto.ts)
+                            function mesesComparables(meses) {
+                                const activas = new Set((datosCuentas || []).filter(c => c.incluir_en_total !== false).map(c => String(c.id)));
+                                const deGasto = new Set((datosCategorias || []).filter(c => c.tipo === 'gasto' && activas.has(String(c.cuenta_id))).map(c => String(c.id)));
+                                let primero = '';
+                                (datosUsoCompleto || []).forEach(u => {
+                                    if (!deGasto.has(String(u.categoria_id)) || !(parseFloat(u.monto) < 0)) return;
+                                    const dia = obtenerFechaLocalCortada(u.fecha);
+                                    if (dia && (!primero || dia < primero)) primero = dia;
+                                });
+                                if (!primero) return meses;
+                                const buenos = meses.filter(m => m > primero.slice(0, 7) || (m === primero.slice(0, 7) && Number(primero.slice(8, 10)) <= 3));
+                                return buenos.length ? buenos : meses;
+                            }
                             function estadoFinanzasAsistente() {
                                 if (!(datosUsoCompleto || []).length) return null;
                                 const hoyD = new Date();
                                 const ymDe = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-                                const actual = resumirMesReporte(ymDe(hoyD));
-                                const previos = [1, 2, 3].map(k => resumirMesReporte(ymDe(new Date(hoyD.getFullYear(), hoyD.getMonth() - k, 1))))
-                                    .filter(r => r.movimientos > 0);
+                                const actual = resumirMesReporte(ymDe(hoyD), hoyD.getDate());
+                                const mesesPrevios = mesesComparables([1, 2, 3].map(k => ymDe(new Date(hoyD.getFullYear(), hoyD.getMonth() - k, 1))))
+                                    .filter(m => resumirMesReporte(m).movimientos > 0);
+                                const previos = mesesPrevios.map(m => resumirMesReporte(m));
                                 const gastoProm = previos.length ? previos.reduce((t, r) => t + r.gastos, 0) / previos.length : 0;
                                 const quedaProm = previos.length ? previos.reduce((t, r) => t + r.ingresos - r.gastos, 0) / previos.length : 0;
                                 const diasMes = new Date(hoyD.getFullYear(), hoyD.getMonth() + 1, 0).getDate();
-                                const esperado = gastoProm * hoyD.getDate() / diasMes;
+                                // Lo normal a esta fecha: lo de otros meses hasta este día, como lo compara el asistente. Repartir el
+                                // mes parejo daba falsas alarmas (la renta del día 1) y no cuadraba con lo que él contestaba
+                                // Lo que se repite cada más de mes y medio (un seguro anual) no es lo normal de un mes
+                                const aLaFecha = mesesPrevios.map(m => resumirMesReporte(m, hoyD.getDate()));
+                                const esporadicas = new Set((datosCategorias || []).filter(c => c.diasRecurrencia > 45).map(c => String(c.id)));
+                                const normalDe = id => esporadicas.has(String(id)) ? 0 : aLaFecha.reduce((t, r) => t + (r.porCategoria[id] || 0), 0) / aLaFecha.length;
+                                const normalHoy = [...new Set(aLaFecha.flatMap(r => Object.keys(r.porCategoria)))].reduce((t, id) => t + normalDe(id), 0);
+                                const esperado = normalHoy > 0 ? normalHoy : gastoProm * hoyD.getDate() / diasMes;
                                 const flujo = actual.ingresos - actual.gastos;
                                 const saldo = Number(saldoTotalFinanzas) || 0;
                                 // El signo menos pegado a la cifra: con el guion normal el renglón se cortaba justo
@@ -21443,12 +21468,20 @@
                                     if (n <= 0) return `Hoy ${entran}`;
                                     return `Te tiene que durar ${n === 1 ? '1 día' : `${n} días`}, hasta ${n === 1 ? 'mañana' : `el ${Number(ingreso.dia.slice(8, 10))}`}, cuando ${entran}`;
                                 };
+                                // Cuánto lleva, lo normal a esta fecha y la categoría que más subió
+                                const masRapido = () => {
+                                    const sube = Object.keys(actual.porCategoria).filter(id => !esporadicas.has(id))
+                                        .map(id => ({ id, d: actual.porCategoria[id] - (normalHoy > 0 ? normalDe(id) : 0) }))
+                                        .sort((a, b) => b.d - a.d)[0];
+                                    const cat = normalHoy > 0 && sube && sube.d >= 100 ? (datosCategorias || []).find(c => String(c.id) === sube.id) : null;
+                                    return `Llevas ${cifra(actual.gastos)}; a esta fecha sueles llevar ${cifra(esperado)}` + (cat ? `. Lo que más subió: ${cat.nombre} (+${cifra(sube.d)})` : '');
+                                };
                                 // alerta: saldo en cero, negativo o muy bajo
                                 if (saldo <= 0) return { nivel: 'mal', alerta: true, texto: `Tu saldo está en ${cifra(saldo)}. Hay que actuar`, detalle: durar() };
                                 if (gastoProm > 0 && saldo < gastoProm * 0.25) return { nivel: 'mal', alerta: true, texto: `Tu saldo está en ${cifra(saldo)}. Cuidemos el resto del mes`, detalle: durar() };
                                 if (previos.length >= 2 && quedaProm < 0) return { nivel: 'mal', texto: 'Los últimos meses gastaste más de lo que entró. Hay que ajustar' };
                                 if (flujo < 0 && -flujo > gastoProm * 0.1) return { nivel: 'atento', texto: `Este mes vas ${cifra(-flujo)} abajo. Veamos dónde ajustar` };
-                                if (esperado > 0 && actual.gastos > esperado * 1.2) return { nivel: 'atento', texto: 'Este mes vas gastando más rápido que otros meses' };
+                                if (esperado > 0 && actual.gastos > esperado * 1.2) return { nivel: 'atento', texto: 'Este mes vas gastando más rápido que otros meses', detalle: masRapido() };
                                 return null;
                             }
 

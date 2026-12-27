@@ -1,0 +1,118 @@
+// Cómo va el gasto en una categoría (o varias de lo mismo) este mes contra los anteriores A ESTA MISMA FECHA, con
+// cuánto cerraría y qué es lo que sube en el mes. Cálculo puro (sin base ni IA): el modelo comparaba un mes a medias
+// contra meses completos, contaba el mes en que se empezó a registrar y sacaba el cierre a ojo.
+
+export type GastoDia = { dia: string; monto: number; categoria: string }; // monto positivo = gasto
+export type DatosGasto = {
+  hoy: string;                       // AAAA-MM-DD
+  gastos: GastoDia[];                // los de este mes y los 3 anteriores, de las categorías pedidas y las del total
+  pedidas: string[];                 // ids
+  enTotal: string[];                 // ids que cuentan en el gasto del mes (sin lo esporádico)
+  etiqueta: Record<string, string>;
+  primerGasto: string | null;        // primer día con un gasto registrado en la app
+  primeroPedidas: string | null;     // primer día con un gasto en las categorías pedidas
+};
+
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const nombreMes = (m: string) => MESES[Number(m.slice(5, 7)) - 1];
+const pesos = (v: number) => `${Math.round(v) < 0 ? "−" : ""}$${Math.abs(Math.round(v)).toLocaleString("en-US")}`;
+const lista = (xs: string[]) => xs.length > 1 ? `${xs.slice(0, -1).join(", ")} y ${xs[xs.length - 1]}` : xs[0] ?? "";
+const veces = (n: number) => n === 1 ? "1 vez" : `${n} veces`;
+const diasDe = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate();
+
+// Los 3 meses anteriores, del más reciente al más viejo
+export function mesesPrevios(hoy: string): string[] {
+  return [1, 2, 3].map((k) => new Date(Date.UTC(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)) - 1 - k, 1)).toISOString().slice(0, 7));
+}
+
+// Con cuáles se puede comparar: sin los de antes de empezar a registrar ni el mes en que se empezó ya avanzado (después
+// del día 3). Si no queda ninguno, se devuelven todos: es lo único que hay. La misma regla está en `mesesComparables`
+// de dashboard.html: si cambia una, cambia la otra.
+export function mesesComparables(previos: string[], primerGasto: string | null): string[] {
+  if (!primerGasto) return previos;
+  const mes = primerGasto.slice(0, 7), dia = Number(primerGasto.slice(8, 10));
+  const buenos = previos.filter((m) => m > mes || (m === mes && dia <= 3));
+  return buenos.length ? buenos : previos;
+}
+
+export function comoVaGasto(d: DatosGasto) {
+  const mes = d.hoy.slice(0, 7), dia = Number(d.hoy.slice(8, 10));
+  const pedidas = new Set(d.pedidas), enTotal = new Set(d.enTotal);
+  const comparables = mesesComparables(mesesPrevios(d.hoy), d.primerGasto);
+  // Una categoría más nueva sólo se compara desde el mes en que apareció
+  const desde = d.primeroPedidas?.slice(0, 7) ?? mes;
+  const meses = comparables.filter((m) => m >= desde);
+  const incompleto = d.primerGasto && meses.includes(d.primerGasto.slice(0, 7)) && Number(d.primerGasto.slice(8, 10)) > 3 ? d.primerGasto : null;
+
+  const sumar = (ids: Set<string>, m: string, hasta = 31) => {
+    const xs = d.gastos.filter((g) => ids.has(g.categoria) && g.dia.slice(0, 7) === m && Number(g.dia.slice(8, 10)) <= hasta);
+    // Un reembolso baja el total, pero no es una vez que se gastó
+    return { total: xs.reduce((t, g) => t + g.monto, 0), n: xs.filter((g) => g.monto > 0).length };
+  };
+  const prom = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+  const lleva = sumar(pedidas, mes, dia);
+  const filas = meses.map((m) => ({ mes: m, aFecha: sumar(pedidas, m, dia), completo: sumar(pedidas, m) }));
+  const normalFecha = prom(filas.map((f) => f.aFecha.total)), normalMes = prom(filas.map((f) => f.completo.total));
+  const diferencia = lleva.total - normalFecha;
+  const cierre = lleva.total + (normalMes - normalFecha);
+  const hayComparacion = filas.length > 0 && (normalMes > 0 || lleva.total > 0);
+  const parecido = Math.abs(diferencia) <= Math.max(normalFecha * 0.1, 1);
+
+  // La última vez y cada cuánto, contado entre días distintos de estos meses
+  const dias = [...new Set(d.gastos.filter((g) => pedidas.has(g.categoria) && g.monto > 0 && g.dia <= d.hoy).map((g) => g.dia))].sort();
+  const n = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+  const ultimo = dias.at(-1) ?? null;
+  const hace = ultimo ? n(ultimo, d.hoy) : null;
+  const cadaDias = dias.length >= 3 ? Math.round(n(dias[0], dias.at(-1)!) / (dias.length - 1)) : null;
+
+  // El mes entero y lo que más sube, para no contestar "son otras categorías" sin decir cuáles
+  const totalMes = sumar(enTotal, mes, dia).total;
+  const totalNormal = prom(comparables.map((m) => sumar(enTotal, m, dia).total));
+  const mesArriba = totalNormal > 0 && totalMes > totalNormal * 1.1;
+  const suben = d.enTotal.map((id) => {
+    const uno = new Set([id]);
+    const llevas = sumar(uno, mes, dia).total, normal = prom(comparables.map((m) => sumar(uno, m, dia).total));
+    return { id, categoria: d.etiqueta[id] ?? id, llevas, normal, sube: llevas - normal };
+  }).filter((x) => x.sube >= Math.max(100, x.normal * 0.1)).sort((a, b) => b.sube - a.sube).slice(0, 3);
+
+  const nombre = lista(d.pedidas.map((id) => d.etiqueta[id] ?? id));
+  const textos: string[] = [];
+  const cuandoFue = hace === null ? "" : hace === 0 ? "hoy" : hace === 1 ? "ayer" : `hace ${hace} días`;
+  textos.push(lleva.n
+    ? `En ${nombre} llevas **${pesos(lleva.total)}** este mes (${veces(lleva.n)}${cuandoFue ? `; la última, ${cuandoFue}` : ""}).`
+    : `En ${nombre} no llevas gastos este mes${cuandoFue ? ` (la última vez fue ${cuandoFue})` : ""}.`);
+  if (hayComparacion) {
+    const porMes = filas.map((f) => `${nombreMes(f.mes)} ${pesos(f.aFecha.total)}`).join(", ");
+    // El 31 (o el último día) ya se compara con los meses completos
+    const enteros = filas.every((f) => dia >= diasDe(f.mes));
+    if (!lleva.total && !normalFecha) textos.push("A esta fecha tampoco llevabas nada en los meses anteriores.");
+    else textos.push((filas.length > 1
+      ? `${enteros ? "En" : `Al día ${dia} de`} los meses anteriores ${enteros ? "gastaste" : "llevabas"} en promedio **${pesos(normalFecha)}** (${porMes})`
+      : `${enteros ? "En" : `Al día ${dia} de`} ${nombreMes(filas[0].mes)} ${enteros ? "gastaste" : "llevabas"} **${pesos(normalFecha)}**`) +
+      (parecido ? ": vas igual que siempre." : `: vas **${pesos(Math.abs(diferencia))} ${diferencia > 0 ? "arriba" : "abajo"}**.`));
+    if (incompleto) textos.push(`Ojo: ${nombreMes(incompleto)} está incompleto, empezaste a registrar el ${Number(incompleto.slice(8, 10))}.`);
+    if (dia < diasDe(mes) && Math.round(cierre) > Math.round(lleva.total)) {
+      textos.push(`Si lo que falta del mes es como siempre, cerrarías cerca de **${pesos(cierre)}**; lo normal son ${pesos(normalMes)} al mes.`);
+    }
+  } else textos.push("Todavía no hay meses anteriores para comparar.");
+  if (mesArriba && suben.length) {
+    const otras = suben.filter((x) => !pedidas.has(x.id)), esta = suben.length > otras.length;
+    const detalle = lista(otras.map((x) => `${x.categoria} (+${pesos(x.sube)})`));
+    if (esta) textos.push(`Es de lo que más sube este mes${detalle ? `, junto con ${detalle}` : ""}.`);
+    else if (detalle) textos.push(`Lo que más sube este mes: ${detalle}.`);
+  }
+
+  const r0 = Math.round;
+  return {
+    respuesta: textos.join("\n"),
+    llevas: r0(lleva.total), veces: lleva.n,
+    normal_a_esta_fecha: hayComparacion ? r0(normalFecha) : null, diferencia: hayComparacion ? r0(diferencia) : null,
+    normal_del_mes: hayComparacion ? r0(normalMes) : null, cierre_estimado: hayComparacion ? r0(cierre) : null,
+    cada_dias: cadaDias, ultimo_dia: ultimo,
+    meses_anteriores: filas.map((f) => ({
+      mes: f.mes, a_esta_fecha: r0(f.aFecha.total), veces_a_esta_fecha: f.aFecha.n, mes_completo: r0(f.completo.total), veces_mes_completo: f.completo.n,
+    })),
+    gasto_total_del_mes: { llevas: r0(totalMes), normal_a_esta_fecha: r0(totalNormal) },
+    lo_que_mas_sube: suben.map((x) => ({ categoria: x.categoria, llevas: r0(x.llevas), normal_a_esta_fecha: r0(x.normal), sube: r0(x.sube) })),
+  };
+}
