@@ -832,7 +832,7 @@ const HERRAMIENTAS: Json[] = [
     name: "como_va_gasto",
     description:
       "Cómo va el gasto de este mes en una categoría: cuánto lleva, contra los meses anteriores a esta misma fecha, con cuánto cerraría, cada cuánto gasta y qué categorías " +
-      "son las que más suben en el mes. Trae la respuesta ya escrita y deja sola una gráfica de barras por mes. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
+      "son las que más suben en el mes. Trae la respuesta ya escrita y deja sola una gráfica de barras con todos sus meses. Úsala para \"¿cómo voy en gasolina?\", \"¿estoy gastando mucho en Oxxo?\" o \"¿cuánto llevo en súper?\".",
     input_schema: {
       type: "object",
       properties: { categoria_ids: { type: "array", items: { type: "string" }, description: "Id de la categoría de gasto; varias sólo si son lo mismo en distintas cuentas (Gasolina de dos cuentas) o si preguntó por todas ellas" } },
@@ -4189,18 +4189,24 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const delTotal = gastosDelTotal(catalogo);
       // Lo que se repite cada más de mes y medio (un seguro anual) no es lo que "sube" en un mes
       const esporadicas = new Set((zona.recurrentes ?? []).filter((r: Json) => r.cada_dias > 45).map((r: Json) => String(r.categoria_id)));
-      const ids = [...new Set([...pedidas, ...delTotal])];
       const gastos: { dia: string; monto: number; categoria: string }[] = [];
-      for (let desde = 0; ; desde += 1000) {
-        const { data, error } = await sb.from("registros").select("fecha, monto, categoria_id").in("categoria_id", ids)
-          .gte("fecha", inicioDeDia(`${mesesPrevios(hoyL)[2]}-01`, zona)).order("fecha").order("id").range(desde, desde + 999);
-        if (error) return { texto: `Error: ${error.message}`, error: true };
-        (data ?? []).forEach((r: Json) => {
-          const monto = -(Number(r.monto) || 0);
-          if (monto) gastos.push({ dia: fechaLocal(r.fecha, zona).slice(0, 10), monto, categoria: String(r.categoria_id) });
-        });
-        if (!data || data.length < 1000) break;
-      }
+      const leer = async (ids: string[], desdeDia: string | null) => {
+        for (let desde = 0; ids.length; desde += 1000) {
+          let q = sb.from("registros").select("fecha, monto, categoria_id").in("categoria_id", ids);
+          if (desdeDia) q = q.gte("fecha", inicioDeDia(desdeDia, zona));
+          const { data, error } = await q.order("fecha").order("id").range(desde, desde + 999);
+          if (error) throw error;
+          (data ?? []).forEach((r: Json) => {
+            const monto = -(Number(r.monto) || 0);
+            if (monto) gastos.push({ dia: fechaLocal(r.fecha, zona).slice(0, 10), monto, categoria: String(r.categoria_id) });
+          });
+          if (!data || data.length < 1000) break;
+        }
+      };
+      // De lo que preguntó, todos sus meses; de lo demás sólo los recientes, para saber qué sube
+      try {
+        await Promise.all([leer(pedidas, null), leer(delTotal.filter((id) => !pedidas.includes(id)), `${mesesPrevios(hoyL)[2]}-01`)]);
+      } catch (e) { return { texto: `Error: ${(e as Error).message}`, error: true }; }
       const [primerGasto, primeroPedidas] = await Promise.all([primerDiaGasto(sb, delTotal.length ? delTotal : pedidas, zona), primerDiaGasto(sb, pedidas, zona)]);
       const datosGasto = { hoy: hoyL, gastos, pedidas, enTotal: delTotal.filter((id) => !esporadicas.has(id)), etiqueta: catalogo.etiqueta, primerGasto, primeroPedidas };
       const resultado = comoVaGasto(datosGasto);

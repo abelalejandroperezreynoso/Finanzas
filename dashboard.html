@@ -282,6 +282,10 @@
         .chat-grafica .cg-titulo:has(+ .cg-subtitulo) { margin-bottom: 2px; }
         .chat-grafica .cg-subtitulo { font-size: 12.5px; color: #8a8880; margin-bottom: 10px; }
         .chat-grafica svg { display: block; width: 100%; height: auto; overflow: visible; }
+        /* rtl: sin JS, la barra empieza hasta la derecha (el mes actual) aunque el chat se vuelva a pintar */
+        .chat-grafica .cg-recorrer { direction: rtl; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; width: 0; min-width: calc(100% + 32px); box-sizing: border-box; margin: 0 -16px; padding: 0 16px; }
+        .chat-grafica .cg-recorrer::-webkit-scrollbar { display: none; }
+        .chat-grafica .cg-recorrer svg { direction: ltr; max-width: none; }
         .chat-grafica .cg-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: #5e5d59; margin-top: 8px; }
         .chat-grafica .cg-punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
         .chat-grafica .cg-fila { padding: 6px 0; }
@@ -20782,7 +20786,9 @@
                                     const base = (series[0] && series[0].valores || []).map(v => Math.max(0, Number(v) || 0));
                                     const resto = base.map((v, i) => Math.max(0, Number(series[1] && series[1].valores[i]) || 0));
                                     const tope = Math.max(...base.map((v, i) => v + resto[i]), 1);
-                                    const W = 340, H = 190, arr = 20, piso = H - 24;
+                                    // Hasta 7 meses caben a lo ancho; con más, se recorre de lado y empieza en el actual
+                                    const largo = etiquetas.length > 7;
+                                    const W = largo ? etiquetas.length * 48 : 340, H = 190, arr = 20, piso = H - 24;
                                     const paso = W / Math.max(1, etiquetas.length), ancho = Math.min(58, paso * 0.62);
                                     const alto = v => v / tope * (piso - arr);
                                     const cifra = v => escaparHtml('$' + Math.round(v).toLocaleString('en-US'));
@@ -20798,7 +20804,7 @@
                                         svg += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="12" ${actual ? 'font-weight="600" fill="#141413"' : 'fill="#8a8880"'}>${escaparHtml(e)}</text>`;
                                     });
                                     const punto = (op, t) => `<span><span class="cg-punto" style="background:${color(0)};opacity:${op}"></span>${escaparHtml(t)}</span>`;
-                                    cuerpo = `<svg viewBox="0 0 ${W} ${H}">${svg}</svg><div class="cg-leyenda">${punto(1, series[0] ? series[0].nombre : '')}${series[1] ? punto(0.3, series[1].nombre) : ''}${m.estimado ? '<span>~ estimado</span>' : ''}</div>`;
+                                    cuerpo = `${largo ? `<div class="cg-recorrer"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px">${svg}</svg></div>` : `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>`}<div class="cg-leyenda">${punto(1, series[0] ? series[0].nombre : '')}${series[1] ? punto(0.3, series[1].nombre) : ''}${m.estimado ? '<span>~ estimado</span>' : ''}</div>`;
                                 } else {
                                     // Barras horizontales: caben nombres largos en el teléfono y aceptan negativos
                                     const todos = series.flatMap(s => s.valores.map(Number));
