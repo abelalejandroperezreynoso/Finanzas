@@ -17475,15 +17475,6 @@
                                         const tamJunto = Math.min(tamCifra, ancho / ancho1(junto, '600'));
                                         return { lineas: [nombre, junto], fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamJunto, weight: '600' }] };
                                     }
-                                    // Las compras llevan además su ritmo, si cabe
-                                    if (hayRitmo && d.esLote && !vistaMensual && !vistaSostenida) {
-                                        const extra = ritmo.find(f => ancho1(f, 'normal') * tamCifra * 0.85 <= ancho) || ritmo[ritmo.length - 1];
-                                        const tamExtra = Math.min(tamCifra * 0.85, ancho / ancho1(extra, 'normal'));
-                                        if (1.2 * (tamNombre + tamCifra + tamExtra) <= alto) {
-                                            return { lineas: [nombre, cifra, extra],
-                                                fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }, { size: tamExtra, weight: 'normal' }] };
-                                        }
-                                    }
                                     return { lineas: [nombre, cifra], fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }] };
                                 };
 
