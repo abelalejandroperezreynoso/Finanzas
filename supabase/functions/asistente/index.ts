@@ -351,7 +351,7 @@ const HERRAMIENTAS: Json[] = [
           type: "string", enum: ["presto", "me_pagan", "me_prestan", "pago"],
           description: "Sólo en préstamos y deudas. Préstamo: presto (le presta dinero, sale) o me_pagan (le devuelven, entra). Deuda: me_prestan (recibe el préstamo o la compra a crédito, entra) o pago (abona, sale)",
         },
-        fecha: { type: "string", description: "AAAA-MM-DD: el día en que pasó, no hoy si fue otro día. Un pago recurrente ya vencido (o que se cobra solo, con domiciliación o tarjeta) va en el día en que tocaba (siguiente en recurrentes), salvo que el usuario diga otro" },
+        fecha: { type: "string", description: "AAAA-MM-DD: el día en que pasó, no hoy si fue otro día. Un pago recurrente ya vencido (o que se cobra solo, con domiciliación o tarjeta) va en el día en que tocaba (siguiente en recurrentes), salvo que el usuario diga otro. Un gasto común que se repite cada pocos días (Oxxo, súper) va en el día que dijo, u hoy" },
         fecha_confirmada: { type: "boolean", description: "true sólo si el usuario dijo que ese pago recurrente vencido fue en la fecha que pones y no en la que tocaba" },
         hora: { type: "string", description: "Hora local HH:MM (24 h) si la dijo, o \"ahora\" si acaba de pasar (\"acabo de\", \"ahorita\"). Omítela si no se sabe." },
         descripcion: { type: "string", description: "Qué fue y de qué o de quién, con el detalle que dio el usuario y las mismas palabras de sus registros anteriores de lo mismo (por ejemplo \"Sushi\", \"Autolavado Hyundai\"); nunca vacía" },
@@ -4967,7 +4967,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       const cuentaPedida = entrada.cuenta_id ? catalogo.cuentas.find((x: Json) => String(x.id) === String(entrada.cuenta_id)) : null;
       if (entrada.cuenta_id && !cuentaPedida) return { texto: "No encontré esa cuenta.", error: true };
       if (entrada.categoria_id) {
-        ({ data: c } = await sb.from("categorias").select("id, nombre, tipo, cuenta_id, medida_salud, grupo_salud").eq("id", entrada.categoria_id).maybeSingle());
+        ({ data: c } = await sb.from("categorias").select("id, nombre, tipo, prioridad, cuenta_id, medida_salud, grupo_salud").eq("id", entrada.categoria_id).maybeSingle());
         if (c && cuentaPedida && String((c as Json).cuenta_id) !== String(cuentaPedida.id)) {
           const otra = catalogo.categorias.find((x: Json) => String(x.cuenta_id) === String(cuentaPedida.id) && String(x.nombre).trim().toLowerCase() === String((c as Json).nombre).trim().toLowerCase());
           if (!otra) return { texto: `Esa categoría es de otra cuenta. Si no hay "${(c as Json).nombre}" en ${cuentaPedida.nombre}, propónla ahí primero y usa categoria_nueva.`, error: true };
@@ -5001,14 +5001,17 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
       if (!(Number(entrada.importe) > 0) && !(aceptaCero && Number(entrada.importe) === 0)) return { texto: aceptaCero ? "La cantidad no puede ser negativa." : "El importe debe ser mayor que cero.", error: true };
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(entrada.fecha))) return { texto: "La fecha debe ser AAAA-MM-DD.", error: true };
       // Un pago recurrente vencido se registra en el día en que tocaba: la mensualidad de la bici (día 3) salía con la
-      // fecha de hoy y el usuario tenía que pedir que la corrigieran
+      // fecha de hoy y el usuario tenía que pedir que la corrigieran. Sólo pagos: un gasto común que se repite cada pocos
+      // días (Oxxo) no toca un día, y con "50 ayer y 50 hoy" preguntaba si alguno era el que esperaba la app
       const recVencido = (c as Json).id && entrada.fecha_confirmada !== true
-        ? (zona.recurrentes ?? []).find((r: Json) => r.categoria_id === String((c as Json).id) && r.vencido && r.siguiente && r.siguiente !== entrada.fecha)
+        ? (zona.recurrentes ?? []).find((r: Json) => r.categoria_id === String((c as Json).id) && r.vencido && r.siguiente && r.siguiente !== entrada.fecha
+          && ((c as Json).prioridad === "operativa" || r.cada_dias >= 14))
         : null;
       if (recVencido) {
         return {
           texto: `${(c as Json).nombre} es un pago recurrente que se esperaba el ${recVencido.siguiente} y no está registrado. Propónlo con esa fecha ` +
-            `(si se cobra solo, ése es el día). Sólo si el usuario dijo que fue el ${entrada.fecha}, vuelve a llamar con fecha_confirmada: true.`,
+            `(si se cobra solo, ése es el día). Si el usuario dijo el día ("hoy", "ayer", una fecha), ése manda: vuelve a llamar con fecha_confirmada: true. ` +
+            "En ningún caso le preguntes si es el que esperaba la app.",
           error: true,
         };
       }
@@ -5112,7 +5115,7 @@ Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCe
 # Registrar lo que cuenta (lo más común)
 - Si manda una captura o un comprobante y pide registrarlo, regístralo tal cual: no le preguntes si es el que quería ni lo confundas con algo que se habló antes.
 Cuando cuenta un gasto o ingreso, deduce todo y llama de inmediato a proponer_nuevo_movimiento:
-- Fecha: "acabo de", "ahorita", "hoy" o sin fecha = hoy; "ayer" = ayer; "el lunes", "el 3" = esa fecha. Nunca la preguntes. En la tarjeta Registrar el día lo eligió él: úsalo tal cual aunque la descripción no lo repita (salvo Sueño, que tiene su propia regla).
+- Fecha: "acabo de", "ahorita", "hoy" o sin fecha = hoy; "ayer" = ayer; "el lunes", "el 3" = esa fecha. Nunca la preguntes, ni preguntes si es el pago que la app esperaba: el día que dijo manda. Si cuenta varios ("50 ayer y otros 50 hoy"), son movimientos distintos: una tarjeta para cada uno, en el mismo turno. En la tarjeta Registrar el día lo eligió él: úsalo tal cual aunque la descripción no lo repita (salvo Sueño, que tiene su propia regla).
 - Hora: "acabo de" o "ahorita" = "ahora"; si dice la hora, en HH:MM; si lo cuenta después sin decirla, omítela. Nunca la preguntes.
 - Dólares: conviértelos a pesos con el tipo de cambio de hoy y deja el monto original en la descripción ("Créditos IA (5 USD)").
 - Descripción: con sus palabras, corta y con la ortografía corregida, y que sirva después para saber qué fue sin abrir nada: qué fue y de qué o de quién ("Autolavado Hyundai", "Aceite Audi", "Comida con Judith"). Usa las mismas palabras que en sus registros anteriores de lo mismo (si antes puso "Autolavado", no "Lavado de coche"), para que se puedan juntar. Si en sus registros anteriores o en su memoria eso suele llevar un detalle que aquí no dijo (cuál coche, para quién, de qué tienda) y cambia la descripción, la categoría o la cuenta, pregúntalo una sola vez con preguntar_al_usuario antes de proponer, con las opciones que ya usa (por ejemplo "Hyundai", "Audi") y, si da igual, "Así está bien". Si no hay nada que preguntar, regístralo de inmediato. Nunca preguntes lo que no cambia nada.
