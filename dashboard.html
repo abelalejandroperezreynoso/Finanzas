@@ -337,6 +337,17 @@
         /* Los mensajes propios: mantener presionado abre el menú con Copiar (sin el menú del sistema) */
         #chatMensajes .chat-usuario { -webkit-touch-callout: none; transition: transform 0.18s ease; }
         #chatMensajes .chat-usuario.presionado { transform: scale(0.97); }
+        /* Menú desplegable de opciones (la vista del mapa de inversiones), como los de iOS en oscuro */
+        .menu-opciones-fondo { position: fixed; inset: 0; z-index: 2000; touch-action: none; }
+        .menu-opciones { position: fixed; min-width: 215px; background: rgba(44, 44, 46, 0.97); border-radius: 14px; overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); transform-origin: top right; animation: menuOpcionesEntra 0.16s ease-out; }
+        .menu-opciones.arriba { transform-origin: bottom right; }
+        @keyframes menuOpcionesEntra { from { opacity: 0; transform: scale(0.85); } }
+        .menu-opciones button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; margin: 0; padding: 0 16px 0 12px;
+            background: none; border: 0; border-radius: 0; color: #ffffff; font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+        .menu-opciones button + button { border-top: 0.5px solid rgba(255, 255, 255, 0.14); }
+        .menu-opciones button:active { background: rgba(255, 255, 255, 0.12); }
+        .menu-opciones svg { width: 16px; height: 16px; flex: none; color: #4dd763; }
         .chat-menu-mensaje-fondo { position: fixed; inset: 0; z-index: 2600; background: rgba(20, 20, 19, 0.18);
             -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: chatFondoAbre 0.18s ease-out; }
         @keyframes chatFondoAbre { from { opacity: 0; } to { opacity: 1; } }
@@ -2398,9 +2409,9 @@
              sitio por culpa de los filtros. -->
         <div style="display: flex; align-items: center; margin-bottom: 8px; padding: 0;">
             <h3 id="tituloTreemapCategorias" style="font-size: 0.9em; color: #ffffff; margin: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Categorías</h3>
-            <!-- El rendimiento del portafolio (Total ↔ Mensual), a la derecha del título: se toca para
-                 alternarlo, igual que la agrupación. Sólo se ve con el portafolio puesto. -->
-            <h3 id="selectorRendimientoTreemap" onclick="alternarRendimientoTreemapInversiones()" style="display: none; font-size: 0.9em; color: #4dd763; margin: 0 0 0 auto; padding-left: 12px; white-space: nowrap; flex-shrink: 0; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;"></h3>
+            <!-- El rendimiento del portafolio (Total, % Portafolio, Mensual…), a la derecha del título: se toca
+                 y se despliega la lista. Sólo se ve con el portafolio puesto. -->
+            <h3 id="selectorRendimientoTreemap" onclick="abrirMenuRendimientoTreemap(this)" style="display: none; font-size: 0.9em; color: #4dd763; margin: 0 0 0 auto; padding-left: 12px; white-space: nowrap; flex-shrink: 0; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;"></h3>
         </div>
 
         <!-- Todos los filtros del mapa en un solo renglón que se arrastra de lado. El de tipo se
@@ -15965,9 +15976,48 @@
                                 repintarTreemapCategorias();
                             }
 
-                            function alternarRendimientoTreemapInversiones() {
-                                const i = RENDIMIENTOS_TREEMAP_INVERSIONES.indexOf(rendimientoTreemapInversiones);
-                                cambiarRendimientoTreemapInversiones(RENDIMIENTOS_TREEMAP_INVERSIONES[(i + 1) % RENDIMIENTOS_TREEMAP_INVERSIONES.length]);
+                            // Despliega una lista de opciones junto al botón, con palomita en la elegida. Tocar fuera la cierra.
+                            function abrirMenuOpciones(boton, opciones, elegida, alElegir) {
+                                cerrarMenuOpciones();
+                                const r = boton.getBoundingClientRect();
+                                const fondo = document.createElement('div');
+                                fondo.className = 'menu-opciones-fondo';
+                                fondo.id = 'menuOpciones';
+                                const menu = document.createElement('div');
+                                menu.className = 'menu-opciones';
+                                menu.setAttribute('role', 'menu');
+                                opciones.forEach(([valor, nombre]) => {
+                                    const b = document.createElement('button');
+                                    b.type = 'button';
+                                    b.setAttribute('role', 'menuitemradio');
+                                    b.setAttribute('aria-checked', String(valor === elegida));
+                                    b.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${valor === elegida ? '<path d="M3 8.5l3.5 3.5L13 4.5"/>' : ''}</svg><span></span>`;
+                                    b.lastChild.textContent = nombre;
+                                    b.addEventListener('click', e => {
+                                        e.stopPropagation();
+                                        cerrarMenuOpciones();
+                                        if (valor !== elegida) alElegir(valor);
+                                    });
+                                    menu.appendChild(b);
+                                });
+                                fondo.appendChild(menu);
+                                document.body.appendChild(fondo);
+                                // Debajo del botón; si lo taparía la barra de pestañas y arriba hay más lugar, arriba
+                                const alto = menu.offsetHeight, margen = 8, piso = window.innerHeight - 100;
+                                const arriba = r.bottom + margen + alto > piso && r.top > piso - r.bottom;
+                                menu.classList.toggle('arriba', arriba);
+                                menu.style.top = Math.max(20, arriba ? r.top - margen - alto : r.bottom + margen) + 'px';
+                                menu.style.right = Math.max(12, document.documentElement.clientWidth - r.right) + 'px';
+                                fondo.addEventListener('click', cerrarMenuOpciones);
+                            }
+                            function cerrarMenuOpciones() {
+                                const fondo = document.getElementById('menuOpciones');
+                                if (fondo) fondo.remove();
+                            }
+
+                            function abrirMenuRendimientoTreemap(boton) {
+                                abrirMenuOpciones(boton, RENDIMIENTOS_TREEMAP_INVERSIONES.map(v => [v, NOMBRES_RENDIMIENTO_TREEMAP[v]]),
+                                    rendimientoTreemapInversiones, cambiarRendimientoTreemapInversiones);
                             }
 
                             function cambiarRendimientoTreemapInversiones(modo) {
