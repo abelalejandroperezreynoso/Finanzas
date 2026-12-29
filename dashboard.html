@@ -337,6 +337,19 @@
         /* Los mensajes propios: mantener presionado abre el menú con Copiar (sin el menú del sistema) */
         #chatMensajes .chat-usuario { -webkit-touch-callout: none; transition: transform 0.18s ease; }
         #chatMensajes .chat-usuario.presionado { transform: scale(0.97); }
+        /* Menú que sale al dejar presionado un botón, con el aspecto del menú propio del iPhone (ése sólo
+           se abre con un toque, no al mantener) */
+        #btnQuitarFiltroInicio, #btnFiltroMesInicio, #btnQuitarFiltroLista { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+        .menu-mantener-fondo { position: fixed; inset: 0; z-index: 2000; touch-action: none; }
+        .menu-mantener { position: fixed; width: 260px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 11px 0; overflow: hidden;
+            background: rgba(205, 205, 205, 0.86); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); border: 0.5px solid rgba(255, 255, 255, 0.9);
+            border-radius: 30px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); transform-origin: top right; animation: menuMantenerEntra 0.18s ease-out;
+            user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        @keyframes menuMantenerEntra { from { opacity: 0; transform: scale(0.7); } }
+        .menu-mantener button { display: flex; align-items: center; gap: 13px; width: 100%; height: 41px; margin: 0; padding: 0 20px 0 22px; background: none;
+            border: 0; border-radius: 0; color: #000000; font: inherit; font-size: 17px; font-weight: normal; text-align: left; cursor: pointer; }
+        .menu-mantener button.encima, .menu-mantener button:active { background: rgba(0, 0, 0, 0.1); }
+        .menu-mantener svg { width: 13px; height: 13px; flex: none; }
         .chat-menu-mensaje-fondo { position: fixed; inset: 0; z-index: 2600; background: rgba(20, 20, 19, 0.18);
             -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: chatFondoAbre 0.18s ease-out; }
         @keyframes chatFondoAbre { from { opacity: 0; } to { opacity: 1; } }
@@ -9195,6 +9208,88 @@
                                         offsetFiltroActual = 0;
                                         procesarDesplazamiento(diferir);
                                     }
+
+                                    // ---- Dejar presionado el embudo: la lista de periodos, sin abrir la hoja ----
+                                    // Un toque sigue quitando o poniendo el filtro. Al mantener sale la lista; se puede soltar
+                                    // y tocar una opción, o deslizar el dedo hasta ella y soltar.
+                                    function abrirMenuPeriodo(boton) {
+                                        cerrarMenuPeriodo();
+                                        const r = boton.getBoundingClientRect();
+                                        const fondo = document.createElement('div');
+                                        fondo.className = 'menu-mantener-fondo';
+                                        fondo.id = 'menuPeriodo';
+                                        const menu = document.createElement('div');
+                                        menu.className = 'menu-mantener';
+                                        menu.setAttribute('role', 'menu');
+                                        // Las mismas opciones de la hoja de Filtro
+                                        [...document.getElementById('selectPeriodoFiltro').options].filter(o => !o.disabled).forEach(o => {
+                                            const b = document.createElement('button');
+                                            const puesta = o.value === tipoFiltroActual;
+                                            b.type = 'button';
+                                            b.dataset.periodo = o.value;
+                                            b.setAttribute('role', 'menuitemradio');
+                                            b.setAttribute('aria-checked', String(puesta));
+                                            b.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${puesta ? '<path d="M2.5 9l3.5 4L13.5 3"/>' : ''}</svg><span></span>`;
+                                            b.lastChild.textContent = o.textContent;
+                                            menu.appendChild(b);
+                                        });
+                                        menu.addEventListener('click', e => {
+                                            const b = e.target.closest('button[data-periodo]');
+                                            if (b) elegirPeriodoMenu(b.dataset.periodo);
+                                        });
+                                        fondo.appendChild(menu);
+                                        fondo.addEventListener('click', e => { if (e.target === fondo) cerrarMenuPeriodo(); });
+                                        document.body.appendChild(fondo);
+                                        menu.style.top = Math.max(12, Math.min(r.bottom + 6, window.innerHeight - menu.offsetHeight - 12)) + 'px';
+                                        menu.style.right = Math.max(12, document.documentElement.clientWidth - r.right) + 'px';
+                                    }
+                                    function cerrarMenuPeriodo() {
+                                        const fondo = document.getElementById('menuPeriodo');
+                                        if (fondo) fondo.remove();
+                                    }
+                                    function elegirPeriodoMenu(tipo) {
+                                        cerrarMenuPeriodo();
+                                        aplicarAtajoFiltro(tipo);
+                                    }
+
+                                    ['btnQuitarFiltroInicio', 'btnFiltroMesInicio', 'btnQuitarFiltroLista'].forEach(id => {
+                                        const boton = document.getElementById(id);
+                                        if (!boton) return;
+                                        let reloj = null, abierto = false, x0 = 0, y0 = 0;
+                                        const opcionEn = (t) => {
+                                            const el = document.elementFromPoint(t.clientX, t.clientY);
+                                            return el && el.closest ? el.closest('.menu-mantener button') : null;
+                                        };
+                                        const marcar = (b) => document.querySelectorAll('.menu-mantener button').forEach(x => x.classList.toggle('encima', x === b));
+                                        boton.addEventListener('touchstart', e => {
+                                            clearTimeout(reloj);
+                                            abierto = false;
+                                            if (e.touches.length > 1) return;
+                                            x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+                                            reloj = setTimeout(() => {
+                                                abierto = true;
+                                                abrirMenuPeriodo(boton);
+                                                if (navigator.vibrate) navigator.vibrate(12);
+                                            }, 400);
+                                        }, { passive: true });
+                                        boton.addEventListener('touchmove', e => {
+                                            const t = e.touches[0];
+                                            if (abierto) { if (e.cancelable) e.preventDefault(); marcar(opcionEn(t)); }
+                                            else if (Math.abs(t.clientX - x0) > 10 || Math.abs(t.clientY - y0) > 10) clearTimeout(reloj);
+                                        }, { passive: false });
+                                        boton.addEventListener('touchend', e => {
+                                            clearTimeout(reloj);
+                                            if (!abierto) return;
+                                            // Sin el clic que seguiría: quitaría el filtro
+                                            if (e.cancelable) e.preventDefault();
+                                            abierto = false;
+                                            const b = opcionEn(e.changedTouches[0]);
+                                            if (b) elegirPeriodoMenu(b.dataset.periodo);
+                                        });
+                                        boton.addEventListener('touchcancel', () => { clearTimeout(reloj); abierto = false; marcar(null); });
+                                        // En computadora, el clic derecho
+                                        boton.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(reloj); if (!abierto) abrirMenuPeriodo(boton); });
+                                    });
 
                                     // Con diferir (desde el Panel de control) se ponen las fechas pero no se repinta:
                                     // repintar cierra la hoja. Se aplica al cerrarla, junto con lo demás que se toque.
