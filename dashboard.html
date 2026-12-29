@@ -2977,6 +2977,9 @@
                 <option value="trimestre">Este trimestre</option>
                 <option value="semestre">Este semestre</option>
                 <option value="año">Este año</option>
+                <option value="2años">Últimos 2 años</option>
+                <option value="5años">Últimos 5 años</option>
+                <option value="10años">Últimos 10 años</option>
                 <option value="todo">Todo el tiempo</option>
                 <option value="personalizado" disabled hidden>Personalizado</option>
             </select>
@@ -8949,6 +8952,8 @@
 
                             // --- ACCESOS DIRECTOS DE FECHA Y DESPLAZAMIENTO ---
                                     let tipoFiltroActual = 'todo';
+                                    // Estos siempre cuentan hacia atrás desde hoy, con o sin "Contar hacia atrás desde hoy"
+                                    const ANIOS_FILTRO = { '2años': 2, '5años': 5, '10años': 10 };
                                     let offsetFiltroActual = 0;
 
                                     // Se escribe la fecha local en texto en lugar de usar valueAsDate, que interpreta el
@@ -9025,7 +9030,7 @@
                                             document.getElementById('filtroFin').value = guardado.fin || '';
                                             return true;
                                         }
-                                        if (['hoy', 'semana', 'mes', 'trimestre', 'semestre', 'año', 'todo'].indexOf(guardado.tipo) < 0) return false;
+                                        if (['hoy', 'semana', 'mes', 'trimestre', 'semestre', 'año', 'todo', ...Object.keys(ANIOS_FILTRO)].indexOf(guardado.tipo) < 0) return false;
 
                                         // Se calculan las fechas sin repintar: el arranque pinta después con todo listo
                                         tipoFiltroActual = guardado.tipo;
@@ -9209,6 +9214,7 @@
                                         else if (tipoFiltroActual === 'trimestre') base.setMonth(base.getMonth() + (offsetFiltroActual * 3));
                                         else if (tipoFiltroActual === 'semestre') base.setMonth(base.getMonth() + (offsetFiltroActual * 6));
                                         else if (tipoFiltroActual === 'año') base.setFullYear(base.getFullYear() + offsetFiltroActual);
+                                        else if (ANIOS_FILTRO[tipoFiltroActual]) base.setFullYear(base.getFullYear() + offsetFiltroActual * ANIOS_FILTRO[tipoFiltroActual]);
 
                                         const inputInicio = document.getElementById('filtroInicio');
                                         const inputFin = document.getElementById('filtroFin');
@@ -9277,6 +9283,11 @@
                                                 inputInicio.valueAsDate = new Date(year, 0, 1);
                                                 inputFin.valueAsDate = new Date(year, 12, 0);
                                             }
+                                        } else if (ANIOS_FILTRO[tipoFiltroActual]) {
+                                            const inicio = new Date(base);
+                                            inicio.setFullYear(base.getFullYear() - ANIOS_FILTRO[tipoFiltroActual]);
+                                            inputInicio.valueAsDate = inicio;
+                                            inputFin.valueAsDate = base;
                                         } else if (tipoFiltroActual === 'todo') {
                                                                                     inputInicio.value = '';
                                                                                     inputFin.value = '';
@@ -12602,7 +12613,8 @@
                                     // Contando hacia atrás desde hoy, el "mes" empieza en el anterior (28 sep ➔ 28 oct): su
                                     // nombre sería el del mes pasado. Hoy dice "Últimos 30 días"; con ◀ ▶, las fechas
                                     const ULTIMOS = { semana: 'Últimos 7 días', mes: 'Últimos 30 días', trimestre: 'Últimos 3 meses', semestre: 'Últimos 6 meses', año: 'Últimos 12 meses' };
-                                    const desdeHoy = !!document.getElementById('checkDesdeHoy')?.checked && tipoFiltroActual in ULTIMOS;
+                                    Object.keys(ANIOS_FILTRO).forEach(k => { ULTIMOS[k] = `Últimos ${ANIOS_FILTRO[k]} años`; });
+                                    const desdeHoy = (!!document.getElementById('checkDesdeHoy')?.checked || tipoFiltroActual in ANIOS_FILTRO) && tipoFiltroActual in ULTIMOS;
 
                                     let textoFiltro = 'Todo el tiempo';
                                     if (desdeHoy && offsetFiltroActual === 0 && inicio && fin) {
@@ -16373,7 +16385,9 @@
                                 const primerDia = sel && datosSalud.length
                                     ? datosSalud.filter(r => String(r.categoria_id) === String(sel.cat.id)).map(r => obtenerFechaLocalCortada(r.fecha)).filter(Boolean).sort()[0]
                                     : null;
-                                const desde = new Date((resumen.ini || primerDia || hoy) + 'T00:00:00');
+                                // En varios años, no antes del primer registro: serían años de barras vacías
+                                const iniSalud = ANIOS_FILTRO[tipoFiltroActual] && primerDia > resumen.ini ? primerDia : resumen.ini;
+                                const desde = new Date((iniSalud || primerDia || hoy) + 'T00:00:00');
                                 const hasta = new Date((resumen.fin || hoy) + 'T00:00:00');
                                 const diasTramo = Math.max(1, Math.round((hasta - desde) / 86400000) + 1);
                                 const porDia = diasTramo <= 62;
