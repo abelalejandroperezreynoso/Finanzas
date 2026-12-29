@@ -106,6 +106,7 @@ async function precioYahoo(simbolo: string): Promise<number | null> {
 }
 
 const DIA_S = 86400;
+const MAXIMO_DIARIOS = 6000;
 const enSegundos = (dia: string) => Math.floor(Date.parse(`${dia}T00:00:00Z`) / 1000);
 
 type Historia = { t: number[]; c: number[]; anterior?: number; moneda?: string; intervalo: string };
@@ -140,9 +141,10 @@ async function historiaYahoo(simbolo: string, desdeDia: string, hastaDia: string
   const ahora = Math.floor(Date.now() / 1000);
   const hasta = hastaDia ? Math.min(ahora, enSegundos(hastaDia) + 30 * 3600) : ahora;
   if (!desdeDia) {
-    // Por semana; si lleva poco en la bolsa, por día
-    const semanal = await tramoHistoria(simbolo, 0, hasta, "1wk");
-    return semanal && semanal.t.length >= 160 ? semanal : (await tramoHistoria(simbolo, 0, hasta, "1d")) ?? semanal;
+    // Por día; con más de unos 24 años en la bolsa pesaría demasiado para el teléfono y va por semana
+    const diaria = await tramoHistoria(simbolo, 0, hasta, "1d");
+    if (diaria && diaria.t.length <= MAXIMO_DIARIOS) return diaria;
+    return (await tramoHistoria(simbolo, 0, hasta, "1wk")) ?? diaria;
   }
   const desde = enSegundos(desdeDia);
   if (desde >= hasta) return null;
@@ -159,7 +161,7 @@ async function historiaYahoo(simbolo: string, desdeDia: string, hastaDia: string
     const k = previos.t.findIndex((x) => Math.floor(x / DIA_S) === ultimoDia);
     return { ...previos, t: previos.t.slice(k), c: previos.c.slice(k), anterior: k > 0 ? previos.c[k - 1] : previos.anterior };
   }
-  const intervalo = dias <= 10 && atras <= 50 ? "30m" : dias <= 35 && atras <= 700 ? "60m" : dias <= 1100 ? "1d" : "1wk";
+  const intervalo = dias <= 10 && atras <= 50 ? "30m" : dias <= 35 && atras <= 700 ? "60m" : dias <= MAXIMO_DIARIOS * 1.45 ? "1d" : "1wk";
   return (await tramoHistoria(simbolo, desde, hasta, intervalo))
     ?? (intervalo === "1d" ? null : await tramoHistoria(simbolo, desde, hasta, "1d"));
 }

@@ -5720,7 +5720,7 @@
                                     // El aspecto de toda gráfica de línea de la app, en un solo sitio: la curva
                                     // de inversiones y el balance en línea lo toman de aquí, así que un cambio
                                     // de grosor, de colores o de relleno les llega a las dos a la vez.
-                                    const PIXELES_POR_PUNTO_CURVA = 3;
+                                    const PIXELES_POR_PUNTO_CURVA = 1;
                                     const MIN_PUNTOS_CURVA = 60;
 
                                     // Cuántos puntos dibujar según el ancho del lienzo (ver reducirSerie).
@@ -5740,7 +5740,8 @@
                                             pointBorderColor: colorPunto,
                                             pointHoverBackgroundColor: colorPunto,
                                             pointHoverBorderColor: colorPunto,
-                                            tension: 0.3,
+                                            // Recta entre puntos: el suavizado inventaba picos que no pasaron
+                                            tension: 0,
                                             // Se rellena hasta el cero, que es el suelo de verdad.
                                             fill: true,
                                             backgroundColor: rellenoCurvaDesdeCero
@@ -6851,7 +6852,7 @@
                                                     // Un punto sin dato (antes de comprar, o del cambio de un segundo
                                                     // entre una línea y otra) no corta la línea
                                                     spanGaps: true,
-                                                    tension: porMomentos ? 0 : 0.3
+                                                    tension: 0
                                                 }))
                                             },
                                             options: {
