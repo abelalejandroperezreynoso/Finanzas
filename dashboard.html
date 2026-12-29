@@ -5595,8 +5595,23 @@
                                     // En "Rendimiento total", el título cambia a "Valor total": lo que valen tus
                                     // acciones cada día, para ver cómo crece la inversión.
                                     var curvaValorTotal = localStorage.getItem('curvaValorTotal') === '1';
+                                    // Con una sola empresa marcada, la curva es su precio en la bolsa en el periodo del filtro
+                                    // (aunque la hayas comprado después); el título la cambia a lo que tú llevas ganado.
+                                    var curvaPrecioEmpresa = localStorage.getItem('curvaPrecioEmpresa') !== 'no';
+                                    function empresaSolaMarcada(ambito) {
+                                        const sel = ambito && ambito.vista !== 'finanzas' && Array.isArray(ambito.comparar) && ambito.comparar.length === 1 ? ambito.comparar[0] : null;
+                                        const cat = sel && !sel.esSector && !sel.cats ? categoriaOportunidad(sel.id) : null;
+                                        return cat && String(cat.ticker || '').trim() ? cat : null;
+                                    }
+
                                     function alternarValorTotalCurva() {
                                         const destino = CURVAS.principal;
+                                        if (empresaSolaMarcada(destino.ambito)) {
+                                            curvaPrecioEmpresa = !curvaPrecioEmpresa;
+                                            localStorage.setItem('curvaPrecioEmpresa', curvaPrecioEmpresa ? 'si' : 'no');
+                                            refrescarCurvaInversiones();
+                                            return;
+                                        }
                                         if (!destino.ambito || destino.ambito.vista !== 'todo') return;
                                         curvaValorTotal = !curvaValorTotal;
                                         localStorage.setItem('curvaValorTotal', curvaValorTotal ? '1' : '0');
@@ -6322,6 +6337,73 @@
                                         return { dias, ganancias, costos, tipos, enPesos: true, dolar: true };
                                     }
 
+                                    // ---- El precio de una empresa en la bolsa, en el periodo del filtro ----
+                                    // Lo trae la función "precios" de Yahoo; en "Todo el tiempo", desde que salió a la bolsa.
+                                    // Se queda en memoria y se vuelve a pedir a los 5 minutos si llega hasta hoy.
+                                    const historiaEmpresa = { datos: {}, pidiendo: {} };
+                                    const FRESCO_HISTORIA_MS = 5 * 60 * 1000;
+
+                                    function pedirHistoriaEmpresa(ticker, desde, hasta) {
+                                        const llave = `${ticker}|${desde}|${hasta}`;
+                                        const hay = historiaEmpresa.datos[llave];
+                                        const vence = !hasta || hasta >= diaISO(new Date()) || (hay && !hay.x);
+                                        if ((!hay || (vence && Date.now() - hay.en > FRESCO_HISTORIA_MS)) && !historiaEmpresa.pidiendo[llave] && clienteSupabase) {
+                                            historiaEmpresa.pidiendo[llave] = clienteSupabase.functions.invoke('precios', { body: { historia: ticker, desde, hasta } })
+                                                .then(({ data, error }) => {
+                                                    const x = !error && data && data.historia && data.historia.t && data.historia.t.length ? data.historia : null;
+                                                    // Si falla al refrescar, se queda lo que ya había
+                                                    historiaEmpresa.datos[llave] = { en: Date.now(), x: x || (hay && hay.x) || null };
+                                                })
+                                                .catch(() => { historiaEmpresa.datos[llave] = { en: Date.now(), x: (hay && hay.x) || null }; })
+                                                .finally(() => { delete historiaEmpresa.pidiendo[llave]; refrescarCurvaInversiones(); });
+                                        }
+                                        return hay || null;
+                                    }
+
+                                    // Con la forma de las demás series: "ganancias" es lo que cambió el precio desde que empezó
+                                    // el periodo y "costos" el precio de entonces. null mientras llega; sinDatos si no se pudo.
+                                    function serieDePrecio(cat, periodo) {
+                                        const ticker = String(cat.ticker).trim().toUpperCase();
+                                        const desde = (periodo && periodo.desde) || '', hasta = (periodo && periodo.hasta) || '';
+                                        const hay = pedirHistoriaEmpresa(ticker, desde, hasta);
+                                        if (!hay) return null;
+                                        if (!hay.x) return { sinDatos: true };
+                                        const { t, anterior, moneda, intervalo } = hay.x;
+                                        const precios = hay.x.c.slice();
+                                        const intradia = /m$/.test(intervalo);
+                                        const instantes = t.map(x => x * 1000);
+                                        const fechas = instantes.map(x => diaISO(new Date(x)));
+                                        // Termina en el mismo precio en vivo que usa el mapa
+                                        const hoy = diaISO(new Date()), vivo = parseFloat(cachePreciosMercado[ticker]), ult = precios.length - 1;
+                                        if (vivo > 0 && fechas[ult] === hoy && Math.abs(vivo / precios[ult] - 1) < 0.2) precios[ult] = vivo;
+                                        // Se mide contra el cierre anterior al periodo; con toda la historia, o si salió a la
+                                        // bolsa ya empezado el periodo, contra su primer precio
+                                        const desdeElInicio = desde && Date.parse(`${fechas[0]}T12:00:00`) - Date.parse(`${desde}T12:00:00`) <= 7 * 86400000;
+                                        const base = desdeElInicio && anterior > 0 ? anterior : precios[0];
+                                        const unDia = fechas[0] === fechas[ult];
+                                        const dias = !intradia ? fechas : instantes.map((x, i) => {
+                                            const hora = new Date(x).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' });
+                                            return unDia ? hora : `${cuandoDelDia(fechas[i])} ${hora}`;
+                                        });
+                                        // Tus compras y ventas de esa empresa, en todas las cuentas donde la tengas
+                                        const ids = new Set(categoriasMismaEmpresa(cat).map(c => String(c.id)));
+                                        const marcas = [];
+                                        (datosUsoCompleto || []).forEach(u => {
+                                            if (!ids.has(String(u.categoria_id)) || !(parseFloat(u.cantidad_acciones) > 0)) return;
+                                            const compra = esCompraInversion(u);
+                                            if (!compra && !esVentaInversion(u)) return;
+                                            const dia = diaDeRegistro(u);
+                                            if (dia < fechas[0] || dia > (hasta || hoy)) return;
+                                            const cuando = intradia ? instanteConHora(u) : null;
+                                            let i = cuando !== null ? instantes.findIndex(x => x >= cuando) : fechas.findIndex(f => f >= dia);
+                                            if (i < 0) i = ult;
+                                            const tipo = compra ? 'compra' : 'venta';
+                                            if (!marcas.some(m => m.indice === i && m.tipo === tipo)) marcas.push({ indice: i, tipo });
+                                        });
+                                        return { dias, precios, marcas, moneda: moneda || 'USD', ganancias: precios.map(p => p - base), costos: precios.map(() => base),
+                                            ...(intradia ? { intradia: true, instantes } : {}), diaUnico: unDia ? fechas[0] : null };
+                                    }
+
                                     // "Hoy" o "16 oct": el día de la vista Hoy en el título
                                     function cuandoDelDia(dia) {
                                         if (dia === diaISO(new Date())) return 'Hoy';
@@ -6625,7 +6707,12 @@
                                         delete base.nombre;
                                         const ahora = Date.now();
                                         let cargandoDia = false;
+                                        // Una sola empresa: su precio. Si no se pudo traer, lo ganado, como al comparar
+                                        const sola = empresaSolaMarcada(ambito);
+                                        const delPrecio = sola && curvaPrecioEmpresa ? serieDePrecio(sola, periodo) : { sinDatos: true };
+                                        const verPrecio = !delPrecio || !delPrecio.sinDatos;
                                         const lineas = ambito.comparar.map(sel => {
+                                            if (verPrecio) { if (!delPrecio) cargandoDia = true; return { sel, serie: delPrecio }; }
                                             const suyo = { ...base, nombre: sel.nombre };
                                             if (sel.esSector) suyo.sector = sel.id; else suyo.categoria = sel.id;
                                             const r = serieDeLaCurva(suyo, periodo, ahora);
@@ -6639,7 +6726,9 @@
                                         const conSerie = lineas.filter(l => l.serie);
 
                                         const relativo = conSerie.some(l => l.serie.relativo);
-                                        const tituloVista = porMomentos && !conSerie[0].serie.rango ? `${cuandoDelDia(periodo.desde)} · Comparación`
+                                        const tituloVista = verPrecio ? (delPrecio && delPrecio.diaUnico ? `Precio · ${cuandoDelDia(delPrecio.diaUnico)}` : 'Precio')
+                                            : sola ? (curvaValorTotal && ambito.vista === 'todo' ? 'Mi valor' : 'Mi ganancia')
+                                            : porMomentos && !conSerie[0].serie.rango ? `${cuandoDelDia(periodo.desde)} · Comparación`
                                             : relativo ? 'Periodo · Comparación' : 'Comparación';
                                         if (tituloEl) tituloEl.textContent = tituloVista;
                                         if (cifraEl) cifraEl.textContent = '';
@@ -6650,7 +6739,8 @@
                                             if (caja) caja.style.display = 'none';
                                             if (leyendaEl) { leyendaEl.style.display = 'none'; leyendaEl.innerHTML = ''; }
                                             pie.style.display = 'block';
-                                            pie.innerHTML = cargandoDia ? 'Trayendo cómo se movió el día…'
+                                            pie.innerHTML = verPrecio ? 'Trayendo el precio…'
+                                                : cargandoDia ? 'Trayendo cómo se movió el día…'
                                                 : !historicoPreciosListo ? 'Buscando el histórico de precios…'
                                                 : 'Nada de lo marcado tenía acciones en este periodo.';
                                             return;
@@ -6679,13 +6769,14 @@
                                             l.serie.dias.forEach((d, i) => indice.set(claveDe(l.serie, i), i));
                                             l.ganancias = claves.map(k => (indice.has(k) ? l.serie.ganancias[indice.get(k)] : null));
                                             l.bases = claves.map(k => (indice.has(k) ? l.serie.costos[indice.get(k)] : null));
+                                            l.precios = l.serie.precios ? claves.map(k => (indice.has(k) ? l.serie.precios[indice.get(k)] : null)) : null;
                                             l.pcts = l.ganancias.map((g, i) => (g !== null && l.bases[i] > 0.005 ? (g / l.bases[i]) * 100 : null));
                                             // Sus compras y ventas, en el punto del eje común (reducirSerie siempre las conserva)
                                             l.marcas = (l.serie.marcas || []).map(m => ({ ...m, indice: posicion.get(claveDe(l.serie, m.indice)) }))
                                                 .filter(m => m.indice !== undefined);
                                         });
 
-                                        const textoPct = (v) => `${v < 0 ? '' : '+'}${v.toFixed(2)}%`;
+                                        const textoPct = (v) => `${v < 0 ? '' : '+'}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
                                         const colorDe = (v) => v > 0.005 ? VERDE_CURVA : v < -0.005 ? '#ff5c5c' : '#888';
                                         // Una empresa del portafolio lleva junto al nombre el switch para marcarla como oportunidad
                                         const switchOportunidad = (sel) => {
@@ -6699,7 +6790,8 @@
                                             + `<span class="nombre">${escaparHtml(sel.nombre)}</span>` + switchOportunidad(sel)
                                             + (pct === null ? '<span class="monto">—</span>'
                                                 : `<span class="pct" style="color:${colorDe(pct)};">${textoPct(pct)}</span>`
-                                                + (monto !== null ? `<span class="monto">${monto < -0.005 ? '' : '+'}${fMoneda(monto)}</span>` : ''))
+                                                + (verPrecio ? `<span class="monto">${fMoneda(monto)} ${escaparHtml(delPrecio.moneda)}</span>`
+                                                    : monto !== null ? `<span class="monto">${monto < -0.005 ? '' : '+'}${fMoneda(monto)}</span>` : ''))
                                             + '</span>';
                                         const pintarLeyenda = (valorDe) => {
                                             if (!leyendaEl) return;
@@ -6718,7 +6810,7 @@
                                         };
                                         const escribirDia = (i, conFecha) => {
                                             if (i < 0 || i > ultimo) return;
-                                            pintarLeyenda(l => (l.pcts[i] === null ? null : { pct: l.pcts[i], monto: l.ganancias[i] }));
+                                            pintarLeyenda(l => (l.pcts[i] === null ? null : { pct: l.pcts[i], monto: l.precios ? l.precios[i] : l.ganancias[i] }));
                                             if (tituloEl) tituloEl.textContent = conFecha ? fechaDe(i) : tituloVista;
                                             ponerDuracionCurva(destino);
                                         };
@@ -6730,6 +6822,8 @@
                                                 while (desde < b && l.ganancias[desde] === null) desde++;
                                                 if (l.ganancias[desde] === null || l.ganancias[b] === null || !(l.bases[b] > 0.005)) return null;
                                                 const cambio = l.ganancias[b] - l.ganancias[desde];
+                                                // En el precio, contra lo que costaba en el primero de los dos puntos
+                                                if (l.precios) return { pct: (cambio / l.precios[desde]) * 100, monto: l.precios[b] };
                                                 return { pct: (cambio / l.bases[b]) * 100, monto: cambio };
                                             });
                                             if (tituloEl) tituloEl.textContent = `${fechaDe(a)} – ${fechaDe(b)}`;
@@ -6991,9 +7085,10 @@
                                         if (tituloEl) tituloEl.textContent = tituloVista;
                                         // Sólo en Rendimiento total el título es un botón
                                         const flechaTitulo = destino === CURVAS.principal ? document.getElementById('flechaTituloCurva') : null;
-                                        if (flechaTitulo) flechaTitulo.style.display = esTodo ? '' : 'none';
+                                        const tituloCambia = esTodo || !!empresaSolaMarcada(ambito);
+                                        if (flechaTitulo) flechaTitulo.style.display = tituloCambia ? '' : 'none';
                                         const botonTitulo = destino === CURVAS.principal ? document.getElementById('botonTituloCurva') : null;
-                                        if (botonTitulo) botonTitulo.style.cursor = esTodo ? 'pointer' : '';
+                                        if (botonTitulo) botonTitulo.style.cursor = tituloCambia ? 'pointer' : '';
 
                                         // Con empresas o sectores marcados en el mapa, una línea por cada uno
                                         const comparando = !esDolar && !!ambito && Array.isArray(ambito.comparar) && ambito.comparar.length > 0;

@@ -18,6 +18,11 @@
 // Con desde y hasta, lo mismo para varios días, cada 30 minutos o cada hora (las curvas de 7 y 30 días):
 //   { desde: "2026-10-23", hasta: "2026-10-29", intervalo: "30m", tickers: ["AAPL"], tipo_cambio: true }
 // Yahoo guarda unos 60 días cada 30 minutos y unos 2 años cada hora.
+//
+// Con historia, el precio de una sola empresa en el periodo, la tenga uno o no desde entonces; sin
+// desde, toda su historia en la bolsa. El detalle lo decide la función según lo largo del periodo:
+//   { historia: "GOOGL", desde: "2026-10-01", hasta: "2026-12-29" }
+//   → { historia: { t, c, anterior, moneda, intervalo } }
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -100,6 +105,65 @@ async function precioYahoo(simbolo: string): Promise<number | null> {
   return precio > 0 && Number.isFinite(precio) ? precio : null;
 }
 
+const DIA_S = 86400;
+const enSegundos = (dia: string) => Math.floor(Date.parse(`${dia}T00:00:00Z`) / 1000);
+
+type Historia = { t: number[]; c: number[]; anterior?: number; moneda?: string; intervalo: string };
+
+async function tramoHistoria(simbolo: string, desde: number, hasta: number, intervalo: string): Promise<Historia | null> {
+  const r = await pedirYahoo(simbolo, `period1=${desde}&period2=${hasta}&interval=${intervalo}`);
+  const tiempos: number[] = r?.timestamp ?? [];
+  const cierres: (number | null)[] = r?.indicators?.quote?.[0]?.close ?? [];
+  const porDia = !/m$/.test(intervalo);
+  const ahora = Math.floor(Date.now() / 1000);
+  const t: number[] = [], c: number[] = [];
+  tiempos.forEach((ts, k) => {
+    const v = Number(cierres[k]);
+    if (!(v > 0) || !Number.isFinite(v)) return;
+    // La barra de una semana trae la fecha del lunes, pero su cierre es el del viernes
+    const cuando = Math.min(ahora, intervalo === "1wk" && ts % 300 === 0 ? ts + 4.5 * DIA_S : ts);
+    const precio = Math.round(v * 10000) / 10000;
+    // El último dato viene dos veces (su barra y el precio de ahora): queda el más nuevo
+    const ultimo = t[t.length - 1];
+    if (t.length && (cuando <= ultimo || (porDia && Math.floor(cuando / DIA_S) === Math.floor(ultimo / DIA_S)))) {
+      t[t.length - 1] = Math.max(cuando, ultimo);
+      c[c.length - 1] = precio;
+    } else { t.push(cuando); c.push(precio); }
+  });
+  if (!t.length) return null;
+  const anterior = Number(r?.meta?.chartPreviousClose);
+  const moneda = String(r?.meta?.currency ?? "");
+  return { t, c, intervalo, ...(anterior > 0 && Number.isFinite(anterior) ? { anterior } : {}), ...(moneda ? { moneda } : {}) };
+}
+
+async function historiaYahoo(simbolo: string, desdeDia: string, hastaDia: string): Promise<Historia | null> {
+  const ahora = Math.floor(Date.now() / 1000);
+  const hasta = hastaDia ? Math.min(ahora, enSegundos(hastaDia) + 30 * 3600) : ahora;
+  if (!desdeDia) {
+    // Por semana; si lleva poco en la bolsa, por día
+    const semanal = await tramoHistoria(simbolo, 0, hasta, "1wk");
+    return semanal && semanal.t.length >= 160 ? semanal : (await tramoHistoria(simbolo, 0, hasta, "1d")) ?? semanal;
+  }
+  const desde = enSegundos(desdeDia);
+  if (desde >= hasta) return null;
+  const dias = Math.round((enSegundos(hastaDia || new Date().toISOString().slice(0, 10)) - desde) / DIA_S) + 1;
+  const atras = (ahora - desde) / DIA_S;
+  if (dias <= 1 && atras <= 700) {
+    const intervalo = atras <= 50 ? "5m" : "60m";
+    const delDia = await tramoHistoria(simbolo, desde, hasta, intervalo);
+    if (delDia) return delDia;
+    // Sin bolsa ese día (o todavía no abre): el último día que sí hubo
+    const previos = await tramoHistoria(simbolo, desde - 6 * DIA_S, hasta, intervalo);
+    if (!previos) return null;
+    const ultimoDia = Math.floor(previos.t[previos.t.length - 1] / DIA_S);
+    const k = previos.t.findIndex((x) => Math.floor(x / DIA_S) === ultimoDia);
+    return { ...previos, t: previos.t.slice(k), c: previos.c.slice(k), anterior: k > 0 ? previos.c[k - 1] : previos.anterior };
+  }
+  const intervalo = dias <= 10 && atras <= 50 ? "30m" : dias <= 35 && atras <= 700 ? "60m" : dias <= 1100 ? "1d" : "1wk";
+  return (await tramoHistoria(simbolo, desde, hasta, intervalo))
+    ?? (intervalo === "1d" ? null : await tramoHistoria(simbolo, desde, hasta, "1d"));
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return responder({ error: "Método no permitido" }, 405);
@@ -114,6 +178,13 @@ Deno.serve(async (req) => {
   const tickers = [...new Set((Array.isArray(entrada?.tickers) ? entrada.tickers : [])
     .map((t: unknown) => String(t ?? "").trim().toUpperCase())
     .filter((t: string) => TICKER_VALIDO.test(t)))].slice(0, MAXIMO_TICKERS) as string[];
+
+  const deHistoria = String(entrada?.historia ?? "").trim().toUpperCase();
+  if (deHistoria) {
+    if (!TICKER_VALIDO.test(deHistoria)) return responder({ error: "Ticker inválido" }, 400);
+    const fecha = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x ?? "")) ? String(x) : "";
+    return responder({ historia: await historiaYahoo(deHistoria, fecha(entrada?.desde), fecha(entrada?.hasta)) });
+  }
 
   const dia = String(entrada?.dia ?? "");
   if (/^\d{4}-\d{2}-\d{2}$/.test(dia)) {
