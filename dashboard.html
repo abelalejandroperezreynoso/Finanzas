@@ -9233,12 +9233,16 @@
                                             b.lastChild.textContent = o.textContent;
                                             menu.appendChild(b);
                                         });
+                                        // Al soltar el embudo, el iPhone manda un clic que cae aquí encima: sólo cuenta un
+                                        // toque que haya empezado con la lista ya abierta
+                                        let toqueNuevo = false;
+                                        fondo.addEventListener('pointerdown', () => { toqueNuevo = true; });
                                         menu.addEventListener('click', e => {
                                             const b = e.target.closest('button[data-periodo]');
-                                            if (b) elegirPeriodoMenu(b.dataset.periodo);
+                                            if (b && toqueNuevo) elegirPeriodoMenu(b.dataset.periodo);
                                         });
                                         fondo.appendChild(menu);
-                                        fondo.addEventListener('click', e => { if (e.target === fondo) cerrarMenuPeriodo(); });
+                                        fondo.addEventListener('click', e => { if (e.target === fondo && toqueNuevo) cerrarMenuPeriodo(); });
                                         document.body.appendChild(fondo);
                                         menu.style.top = Math.max(12, Math.min(r.bottom + 6, window.innerHeight - menu.offsetHeight - 12)) + 'px';
                                         menu.style.right = Math.max(12, document.documentElement.clientWidth - r.right) + 'px';
@@ -9255,7 +9259,7 @@
                                     ['btnQuitarFiltroInicio', 'btnFiltroMesInicio', 'btnQuitarFiltroLista'].forEach(id => {
                                         const boton = document.getElementById(id);
                                         if (!boton) return;
-                                        let reloj = null, abierto = false, x0 = 0, y0 = 0;
+                                        let reloj = null, abierto = false, movido = false, x0 = 0, y0 = 0;
                                         const opcionEn = (t) => {
                                             const el = document.elementFromPoint(t.clientX, t.clientY);
                                             return el && el.closest ? el.closest('.menu-mantener button') : null;
@@ -9263,7 +9267,7 @@
                                         const marcar = (b) => document.querySelectorAll('.menu-mantener button').forEach(x => x.classList.toggle('encima', x === b));
                                         boton.addEventListener('touchstart', e => {
                                             clearTimeout(reloj);
-                                            abierto = false;
+                                            abierto = movido = false;
                                             if (e.touches.length > 1) return;
                                             x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
                                             reloj = setTimeout(() => {
@@ -9274,8 +9278,9 @@
                                         }, { passive: true });
                                         boton.addEventListener('touchmove', e => {
                                             const t = e.touches[0];
-                                            if (abierto) { if (e.cancelable) e.preventDefault(); marcar(opcionEn(t)); }
-                                            else if (Math.abs(t.clientX - x0) > 10 || Math.abs(t.clientY - y0) > 10) clearTimeout(reloj);
+                                            if (Math.abs(t.clientX - x0) > 10 || Math.abs(t.clientY - y0) > 10) movido = true;
+                                            if (abierto) { if (e.cancelable) e.preventDefault(); if (movido) marcar(opcionEn(t)); }
+                                            else if (movido) clearTimeout(reloj);
                                         }, { passive: false });
                                         boton.addEventListener('touchend', e => {
                                             clearTimeout(reloj);
@@ -9283,7 +9288,7 @@
                                             // Sin el clic que seguiría: quitaría el filtro
                                             if (e.cancelable) e.preventDefault();
                                             abierto = false;
-                                            const b = opcionEn(e.changedTouches[0]);
+                                            const b = movido ? opcionEn(e.changedTouches[0]) : null;
                                             if (b) elegirPeriodoMenu(b.dataset.periodo);
                                         });
                                         boton.addEventListener('touchcancel', () => { clearTimeout(reloj); abierto = false; marcar(null); });
