@@ -17453,10 +17453,15 @@
                                     tamCifra = Math.min(tamCifra, ancho / ancho1(cifra, '600'));
                                     const altoDos = 1.2 * (tamNombre + tamCifra);
                                     if (altoDos > alto) { const f = alto / altoDos; tamNombre *= f; tamCifra *= f; }
-                                    // Un renglón sólo con el nombre cuando con dos ya no se distinguiría nada
-                                    const tamUno = Math.min(alto / 1.2, ancho / ancho1(nombre, 'bold'));
-                                    if (tamNombre < 4 && tamUno > tamNombre * 1.5) {
-                                        return { lineas: [nombre], fuentes: [{ size: tamUno, weight: 'bold' }] };
+                                    // En un recuadro diminuto los dos renglones llenan el alto: se leen con zoom, y el nombre
+                                    // queda lo más grande que se puede
+                                    if (tamNombre < 4) {
+                                        const lleno = Math.min(alto / 2.1, ancho / ancho1(nombre, 'bold'));
+                                        if (lleno > tamNombre * 1.2) {
+                                            tamNombre = lleno;
+                                            cifra = formas.find(f => ancho1(f, '600') * tamNombre * 0.75 <= ancho) || formas[formas.length - 1];
+                                            tamCifra = Math.min(tamNombre * 0.75, ancho / ancho1(cifra, '600'));
+                                        }
                                     }
                                     if (!(tamNombre > 0)) return null;
                                     // En "Plusvalía" va además lo ganado sobre lo que costó: abajo si cabe, si no junto a la cifra
