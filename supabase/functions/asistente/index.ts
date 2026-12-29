@@ -4971,7 +4971,7 @@ async function ejecutarHerramienta(sb: SupabaseClient, userId: string, zona: Zon
         if (c && cuentaPedida && String((c as Json).cuenta_id) !== String(cuentaPedida.id)) {
           const otra = catalogo.categorias.find((x: Json) => String(x.cuenta_id) === String(cuentaPedida.id) && String(x.nombre).trim().toLowerCase() === String((c as Json).nombre).trim().toLowerCase());
           if (!otra) return { texto: `Esa categoría es de otra cuenta. Si no hay "${(c as Json).nombre}" en ${cuentaPedida.nombre}, propónla ahí primero y usa categoria_nueva.`, error: true };
-          c = { id: otra.id, nombre: otra.nombre, tipo: otra.tipo, cuenta_id: otra.cuenta_id, medida_salud: otra.medida_salud, grupo_salud: otra.grupo_salud };
+          c = { id: otra.id, nombre: otra.nombre, tipo: otra.tipo, prioridad: otra.prioridad, cuenta_id: otra.cuenta_id, medida_salud: otra.medida_salud, grupo_salud: otra.grupo_salud };
         }
       } else if (entrada.categoria_nueva) {
         // Una categoría propuesta en este turno: el movimiento la busca por nombre al confirmarse
