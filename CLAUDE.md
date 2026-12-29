@@ -124,8 +124,8 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   el precio de una sola empresa en el periodo del filtro (sin `desde`, desde que salió a la bolsa): es la curva de arriba al dejar
   presionada una empresa en el mapa (`serieDePrecio`), con sus compras y ventas marcadas; el título la cambia a "Mi ganancia".
   Con dos o más marcadas sigue la comparación de lo ganado. Con `maximos` da el precio más alto de cada empresa en su historia,
-  para la vista "% vs máximo" del mapa (`caidaMaximoTreemap`; se guarda en el teléfono y se pide una vez al día; en un grupo, lo que vale
-  contra lo que valdría con todas en su máximo).
+  para la vista "% vs máximo" del mapa (`cambioPrecioTreemap`; se guarda en el teléfono y se pide una vez al día; en un grupo, lo que vale
+  contra lo que valdría con todas en su máximo). "% Último mov." es igual pero contra el precio de la última compra o venta de esa empresa, en cualquier cuenta.
 - `supabase/functions/avisos/`: entrega las notificaciones push (Web Push). No toca la
   base: la tarea `avisos-pagos` de pg_cron (8:00 hora de México) arma los avisos con
   `recordatorios` y `suscripciones_push` y se los pasa con el secreto del Vault

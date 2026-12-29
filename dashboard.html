@@ -14179,8 +14179,9 @@
                             // sólo cambia la cifra: lo que pesa en la capa que se ve, o lo ganado sobre lo que costó.
                             // "% vs máximo" es cuánto ha bajado cada empresa desde su precio más alto en la bolsa (no depende
                             // de cuándo se compró); un grupo compara lo que vale con lo que valdría con todas en su máximo.
-                            const RENDIMIENTOS_TREEMAP_INVERSIONES = ['total', 'peso', 'ganancia', 'mensual', 'sostenido', 'plusvalia', 'maximo'];
-                            const NOMBRES_RENDIMIENTO_TREEMAP = { total: '$ Total', peso: '% Portafolio', ganancia: '% Ganancia', mensual: '% Mensual', sostenido: '% Sostenido', plusvalia: '$ Plusvalía', maximo: '% vs máximo' };
+                            // "% Último mov." es lo mismo contra el precio de tu última compra o venta de esa empresa.
+                            const RENDIMIENTOS_TREEMAP_INVERSIONES = ['total', 'peso', 'ganancia', 'mensual', 'sostenido', 'plusvalia', 'maximo', 'movimiento'];
+                            const NOMBRES_RENDIMIENTO_TREEMAP = { total: '$ Total', peso: '% Portafolio', ganancia: '% Ganancia', mensual: '% Mensual', sostenido: '% Sostenido', plusvalia: '$ Plusvalía', maximo: '% vs máximo', movimiento: '% Último mov.' };
                             let rendimientoTreemapInversiones = (function () {
                                 const guardado = localStorage.getItem('rendimientoTreemapInversiones');
                                 return RENDIMIENTOS_TREEMAP_INVERSIONES.indexOf(guardado) >= 0 ? guardado : 'total';
@@ -15612,29 +15613,57 @@
                                 pidiendoMaximos = false;
                                 if (!llego) return;
                                 try { localStorage.setItem('maximosHistoricos', JSON.stringify(maximosHistoricos)); } catch (e) { /* sin espacio */ }
-                                if (rendimientoTreemapInversiones === 'maximo') repintarTreemapCategorias();
+                                if (esVistaMaximo()) repintarTreemapCategorias();
                             }
-                            // Cuánto está abajo de su máximo, en % (0 o negativo); null si no se sabe o es la caja
-                            function caidaMaximoTreemap(d) {
+                            // ---- Vistas de precio: contra su máximo o contra tu último movimiento ----
+                            const esVistaMaximo = () => rendimientoTreemapInversiones === 'maximo';
+                            const esVistaDePrecio = () => esVistaMaximo() || rendimientoTreemapInversiones === 'movimiento';
+                            // El precio (USD) de la última compra o venta de cada empresa, en todas las cuentas donde
+                            // esté. Se rehace en cada dibujo del mapa.
+                            let preciosUltimoMovimiento = {};
+                            function calcularPreciosUltimoMovimiento() {
+                                const ticker = {}, ultimos = {};
+                                (datosCategorias || []).forEach(c => { if (c.tipo === 'inversion' && c.ticker) ticker[c.id] = tickerDeMaximo(c); });
+                                const ahora = Date.now();
+                                (datosUsoCompleto || []).forEach(u => {
+                                    const t = ticker[u.categoria_id];
+                                    if (!t || !(esCompraInversion(u) || esVentaInversion(u))) return;
+                                    const acciones = Math.abs(parseFloat(u.cantidad_acciones) || 0);
+                                    const precio = parseFloat(u.costo_accion) || (acciones > 0 ? Math.abs(parseFloat(u.monto_usd) || 0) / acciones : 0);
+                                    const cuando = Date.parse(u.fecha), id = Number(u.id) || 0;
+                                    if (!(acciones > 0) || !(precio > 0) || isNaN(cuando) || cuando > ahora + 86400000) return;
+                                    const x = ultimos[t];
+                                    // Dos en el mismo momento (sin hora): el que se registró después
+                                    if (!x || cuando > x.cuando || (cuando === x.cuando && id >= x.id)) ultimos[t] = { cuando, id, precio };
+                                });
+                                preciosUltimoMovimiento = ultimos;
+                            }
+                            // Cuánto ha cambiado el precio, en %, según la vista: desde su máximo (0 o negativo) o desde
+                            // tu último movimiento. null si no se sabe o es la caja
+                            function cambioPrecioTreemap(d) {
                                 if (!d || d.esCaja) return null;
-                                if (d.caidaMaximo !== undefined) return d.caidaMaximo;
-                                const guardado = maximosHistoricos[tickerDeMaximo(d.cat)];
+                                if (d.cambioPrecio !== undefined) return d.cambioPrecio;
+                                const ticker = tickerDeMaximo(d.cat);
                                 const precio = d.cat && d.cat.ticker ? parseFloat(cachePreciosMercado[d.cat.ticker]) : 0;
-                                if (!guardado || !(guardado.max > 0) || !(precio > 0)) return null;
-                                return (precio / Math.max(precio, guardado.max) - 1) * 100;
+                                const ref = !ticker ? 0 : esVistaMaximo() ? (maximosHistoricos[ticker] || {}).max : (preciosUltimoMovimiento[ticker] || {}).precio;
+                                if (!(ref > 0) || !(precio > 0)) return null;
+                                return (precio / (esVistaMaximo() ? Math.max(precio, ref) : ref) - 1) * 100;
                             }
-                            // La de un grupo: lo que valen hoy contra lo que valdrían con cada una en su máximo
-                            function caidaMaximoDeGrupo(piezas) {
-                                let hoy = 0, arriba = 0;
+                            // El de un grupo: lo que valen hoy contra lo que valdrían con cada una en ese precio
+                            function cambioPrecioDeGrupo(piezas) {
+                                let hoy = 0, antes = 0;
                                 piezas.forEach(d => {
-                                    const c = caidaMaximoTreemap(d);
+                                    const c = cambioPrecioTreemap(d);
                                     if (c === null || !(d.real > 0) || c <= -100) return;
                                     hoy += d.real;
-                                    arriba += d.real / (1 + c / 100);
+                                    antes += d.real / (1 + c / 100);
                                 });
-                                return arriba > 0 ? (hoy / arriba - 1) * 100 : null;
+                                return antes > 0 ? (hoy / antes - 1) * 100 : null;
                             }
-                            const textoCaidaMaximo = (c) => c > -0.05 ? '0.0%' : `${c.toFixed(1)}%`;
+                            const textoCambioPrecio = (c, dec = 1) => {
+                                const n = Number(c.toFixed(dec)) || 0;
+                                return `${n > 0 ? '+' : ''}${n.toFixed(dec)}%`;
+                            };
 
                             function resumirGrupoTreemap(piezas) {
                                 let valor = 0, costo = 0, mesesPonderados = 0, pesoMeses = 0, conPrecio = false;
@@ -15657,7 +15686,7 @@
                                     }
                                 });
 
-                                return { valor, costo, conPrecio, meses: pesoMeses > 0 ? mesesPonderados / pesoMeses : 0, caidaMaximo: caidaMaximoDeGrupo(piezas) };
+                                return { valor, costo, conPrecio, meses: pesoMeses > 0 ? mesesPonderados / pesoMeses : 0, cambioPrecio: esVistaDePrecio() ? cambioPrecioDeGrupo(piezas) : null };
                             }
 
                             // A qué ritmo ha rendido el grupo entero. Sin una sola empresa que cotice no hay
@@ -15665,7 +15694,7 @@
                             // que no ha rendido nada cuando lo que pasa es que no se sabe.
                             function ponerRitmoGrupoTreemap(tile, resumen) {
                                 const { valor, costo, conPrecio, meses } = resumen;
-                                tile.caidaMaximo = resumen.caidaMaximo;
+                                tile.cambioPrecio = resumen.cambioPrecio;
                                 if (conPrecio && meses > 0 && costo > 0) {
                                     tile.meses = meses;
                                     tile.mensual = ((valor - costo) / costo) * 100 / divisorMeses(meses);
@@ -15807,13 +15836,13 @@
                             // Lo que se suma de cada empresa (por la parte que le toca a la zona): lo que vale, lo que costó,
                             // la plusvalía y, de las que tienen ritmo, lo necesario para sacar el rendimiento por mes como el
                             // pie de los cuadros (los meses se ponderan por lo que costó)
-                            const cifrasVaciasMapaMundo = () => ({ valor: 0, costo: 0, plus: 0, rCosto: 0, rValor: 0, rMeses: 0, mHoy: 0, mMax: 0 });
+                            const cifrasVaciasMapaMundo = () => ({ valor: 0, costo: 0, plus: 0, rCosto: 0, rValor: 0, rMeses: 0, mHoy: 0, mAntes: 0 });
                             function acumularCifrasMapaMundo(a, d, f) {
                                 const valor = (d.real !== undefined ? d.real : d.monto) * f;
                                 const costo = (d.esperado !== undefined ? d.esperado : d.monto) * f;
                                 a.valor += valor; a.costo += costo;
-                                const caida = caidaMaximoTreemap(d);
-                                if (caida !== null && caida > -100) { a.mHoy += valor; a.mMax += valor / (1 + caida / 100); }
+                                const cambio = esVistaDePrecio() ? cambioPrecioTreemap(d) : null;
+                                if (cambio !== null && cambio > -100) { a.mHoy += valor; a.mAntes += valor / (1 + cambio / 100); }
                                 if (d.esperado > 0 && d.real !== undefined) a.plus += (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) * f;
                                 if (d.mensual !== undefined && d.meses !== undefined && d.esperado > 0) {
                                     a.rCosto += costo; a.rValor += valor; a.rMeses += d.meses * costo;
@@ -15829,9 +15858,10 @@
                                 const signo = (n) => n >= 0 ? '+' : '-';
                                 const dinero = (n) => Math.abs(n) < 0.005 ? '' : `${signo(n)}${fMoneda(Math.abs(n))}`;
                                 const conRitmo = (vista === 'mensual' || vista === 'sostenido') && mensual !== null;
-                                if (vista === 'maximo') {
-                                    const caida = x.mMax > 0 ? (x.mHoy / x.mMax - 1) * 100 : null;
-                                    return { texto: caida === null ? '' : textoCaidaMaximo(caida), color: colorTonosInversion(caida || 0), colorTexto: caida === null || caida > -0.05 ? '#aaa' : '#ff5c5c' };
+                                if (esVistaDePrecio()) {
+                                    const cambio = x.mAntes > 0 ? (x.mHoy / x.mAntes - 1) * 100 : null;
+                                    return { texto: cambio === null ? '' : textoCambioPrecio(cambio), color: colorTonosInversion(cambio || 0),
+                                        colorTexto: cambio === null || Math.abs(cambio) < 0.05 ? '#aaa' : cambio > 0 ? '#4dd763' : '#ff5c5c' };
                                 }
                                 let texto, numero;
                                 if (conRitmo) { texto = `${signo(mensual)}${Math.abs(mensual).toFixed(2)}% /${meses.toFixed(1)}m`; numero = mensual; }
@@ -17049,8 +17079,9 @@
                                 const vistaPeso = esPortafolio && rendimientoTreemapInversiones === 'peso';
                                 const vistaGananciaPct = esPortafolio && rendimientoTreemapInversiones === 'ganancia';
                                 const vistaTotal = esPortafolio && rendimientoTreemapInversiones === 'total';
-                                const vistaMaximo = esPortafolio && rendimientoTreemapInversiones === 'maximo';
-                                if (vistaMaximo) pedirMaximosHistoricos();
+                                const vistaPrecio = esPortafolio && esVistaDePrecio();
+                                if (vistaPrecio && esVistaMaximo()) pedirMaximosHistoricos();
+                                else if (vistaPrecio) calcularPreciosUltimoMovimiento();
                                 const plusvaliaDe = (d) => d.esperado > 0 && d.real !== undefined
                                     ? (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) : 0;
                                 // En estas dos vistas el tamaño no es lo que vale: los recuadros van de un solo color
@@ -17719,9 +17750,9 @@
                                         : [`${pctG >= 0 ? '+' : ''}${pctG.toFixed(1)}%`, `${pctG >= 0 ? '+' : ''}${Math.abs(pctG) >= 9.95 ? Math.round(pctG) : pctG.toFixed(1)}%`];
                                     // En "Total", lo que vale hoy la posición (lo invertido con su ganancia o pérdida)
                                     const valor = [fMoneda(valorD), redondo(valorD), montoCompactoTreemap(valorD)];
-                                    const caidaD = vistaMaximo ? caidaMaximoTreemap(d) : null;
+                                    const cambioD = vistaPrecio ? cambioPrecioTreemap(d) : null;
                                     const formas = vistaPeso ? peso : vistaGananciaPct ? pctGanancia
-                                        : vistaMaximo ? (d.esCaja ? valor : caidaD === null ? ['—'] : [textoCaidaMaximo(caidaD), `${Math.round(caidaD) || 0}%`])
+                                        : vistaPrecio ? (d.esCaja ? valor : cambioD === null ? ['—'] : [textoCambioPrecio(cambioD), textoCambioPrecio(cambioD, 0)])
                                         : (vistaMensual || vistaSostenida) && hayRitmo ? ritmo
                                         : vistaTotal ? valor : dinero;
 
@@ -18079,15 +18110,15 @@
                                     // Inversiones: el color del recuadro sale de su rendimiento, y la franja de
                                     // lo ganado o perdido va en ese mismo tono, más claro
                                     const pctInversion = !esPortafolio ? 0
-                                        : vistaMaximo ? (caidaMaximoTreemap(d) || 0)
+                                        : vistaPrecio ? (cambioPrecioTreemap(d) || 0)
                                         : (vistaMensual && d.mensual !== undefined) ? d.mensual
                                         : (vistaSostenida && d.mensual !== undefined) ? sostenidoDe(d)
                                         : d.esperado > 0 ? ((d.real - d.esperado) / d.esperado) * 100 : 0;
                                     const base = esPortafolio
                                         ? colorTonosInversion(pctInversion, (vistaMensual && d.mensual !== undefined) ? ESCALA_TONOS_MENSUAL : 1)
                                         : colorTreemapCategoria(d.cat, entradas);
-                                    // En "Sostenido" y "Plusvalía" el tamaño no es lo que vale, y en "% Portafolio" y "% vs máximo" lo que costó no cuenta: un solo color, sin franja
-                                    if (tamanoNoEsValor || vistaPeso || vistaMaximo) return base;
+                                    // En "Sostenido" y "Plusvalía" el tamaño no es lo que vale, y en "% Portafolio" y las de precio lo que costó no cuenta: un solo color, sin franja
+                                    if (tamanoNoEsValor || vistaPeso || vistaPrecio) return base;
                                     const f = fraccionLlenado(d);
                                     const marca = fraccionObjetivo(d);
                                     const { y, h } = context.raw;
@@ -18714,8 +18745,8 @@
                                         const mensualPie = costoPie > 0
                                             ? ((valorPie - costoPie) / costoPie) * 100 / divisorMeses(mesesPie)
                                             : 0;
-                                        const caidaPie = vistaMaximo ? caidaMaximoDeGrupo(datos) : null;
-                                        const resumenPie = caidaPie !== null ? `${textoCaidaMaximo(caidaPie)} vs máximo`
+                                        const cambioPie = vistaPrecio ? cambioPrecioDeGrupo(datos) : null;
+                                        const resumenPie = cambioPie !== null ? `${textoCambioPrecio(cambioPie)} ${esVistaMaximo() ? 'vs máximo' : 'último mov.'}`
                                             : ((vistaMensual || vistaSostenida) && costoPie > 0)
                                             ? `${mensualPie >= 0 ? '+' : ''}${mensualPie.toFixed(2)}% /${mesesPie.toFixed(1)}m`
                                             : `${avance}% ${modoActivo ? modoActivo.avance : 'del mes'}`;
