@@ -23,6 +23,9 @@
 // desde, toda su historia en la bolsa. El detalle lo decide la función según lo largo del periodo:
 //   { historia: "GOOGL", desde: "2026-10-01", hasta: "2026-12-29" }
 //   → { historia: { t, c, anterior, moneda, intervalo } }
+//
+// Con maximos, el precio más alto que ha tenido cada uno en la bolsa (ya ajustado por splits):
+//   { maximos: true, tickers: ["AAPL"] } → { maximos: { AAPL: 360.83 } }
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -103,6 +106,16 @@ async function precioYahoo(simbolo: string): Promise<number | null> {
   const r = await pedirYahoo(simbolo, "interval=1d&range=1d");
   const precio = Number(r?.meta?.regularMarketPrice);
   return precio > 0 && Number.isFinite(precio) ? precio : null;
+}
+
+// El precio más alto de su historia. Las barras por mes traen el máximo del día más alto; el mes en
+// curso a veces va atrasado, y lo cubren el máximo de 52 semanas y el del día.
+async function maximoYahoo(simbolo: string): Promise<number | null> {
+  const r = await pedirYahoo(simbolo, `period1=0&period2=${Math.floor(Date.now() / 1000)}&interval=1mo`);
+  const altos: unknown[] = r?.indicators?.quote?.[0]?.high ?? [];
+  const maximo = [...altos, r?.meta?.fiftyTwoWeekHigh, r?.meta?.regularMarketDayHigh, r?.meta?.regularMarketPrice]
+    .map(Number).reduce((m, v) => Number.isFinite(v) && v > m ? v : m, 0);
+  return altos.length && maximo > 0 ? Math.round(maximo * 10000) / 10000 : null;
 }
 
 const DIA_S = 86400;
@@ -186,6 +199,11 @@ Deno.serve(async (req) => {
     if (!TICKER_VALIDO.test(deHistoria)) return responder({ error: "Ticker inválido" }, 400);
     const fecha = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x ?? "")) ? String(x) : "";
     return responder({ historia: await historiaYahoo(deHistoria, fecha(entrada?.desde), fecha(entrada?.hasta)) });
+  }
+
+  if (entrada?.maximos) {
+    const maximos = await enTandas(tickers, async (t) => [t, await maximoYahoo(t)] as const);
+    return responder({ maximos: Object.fromEntries(maximos.filter(([, m]) => m !== null)) });
   }
 
   const dia = String(entrada?.dia ?? "");

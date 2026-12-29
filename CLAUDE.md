@@ -123,7 +123,9 @@ y súbelos ahí; la rama puede quedar igual que `main`.
 - `supabase/functions/precios/`: precios de Yahoo para la app (el de ahora, un día cada 5 min, rangos cortos). Con `historia` da
   el precio de una sola empresa en el periodo del filtro (sin `desde`, desde que salió a la bolsa): es la curva de arriba al dejar
   presionada una empresa en el mapa (`serieDePrecio`), con sus compras y ventas marcadas; el título la cambia a "Mi ganancia".
-  Con dos o más marcadas sigue la comparación de lo ganado.
+  Con dos o más marcadas sigue la comparación de lo ganado. Con `maximos` da el precio más alto de cada empresa en su historia,
+  para la vista "% vs máximo" del mapa (`caidaMaximoTreemap`; se guarda en el teléfono y se pide una vez al día; en un grupo, lo que vale
+  contra lo que valdría con todas en su máximo).
 - `supabase/functions/avisos/`: entrega las notificaciones push (Web Push). No toca la
   base: la tarea `avisos-pagos` de pg_cron (8:00 hora de México) arma los avisos con
   `recordatorios` y `suscripciones_push` y se los pasa con el secreto del Vault
