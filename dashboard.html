@@ -17423,10 +17423,12 @@
                                     const ganancia = d.real - d.esperado;
                                     const redondo = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
                                     const hayRitmo = d.mensual !== undefined && d.meses !== undefined;
+                                    // Los meses van en todas las formas: si ni la corta cabe, se achica la letra. Con menos de
+                                    // un mes llevan decimal, para no decir "0m"
+                                    const mesesCortos = !hayRitmo ? '' : d.meses < 0.95 ? d.meses.toFixed(1) : String(Math.round(d.meses));
                                     const ritmo = !hayRitmo ? [] : [
                                         `${d.mensual >= 0 ? '+' : ''}${d.mensual.toFixed(2)}% /${d.meses.toFixed(1)}m`,
-                                        `${d.mensual >= 0 ? '+' : ''}${d.mensual.toFixed(1)}%/${Math.round(d.meses)}m`,
-                                        `${d.mensual >= 0 ? '+' : ''}${d.mensual.toFixed(1)}%`
+                                        `${d.mensual >= 0 ? '+' : ''}${d.mensual.toFixed(1)}%/${mesesCortos}m`
                                     ];
                                     const signo = ganancia >= 0 ? '+' : '-', abs = Math.abs(ganancia);
                                     const dinero = d.esperado > 0 && abs >= 0.005
@@ -17470,10 +17472,11 @@
                                     }
                                     // Las compras llevan además su ritmo, si cabe
                                     if (hayRitmo && d.esLote && !vistaMensual && !vistaSostenida) {
-                                        const extra = ritmo.find(f => ancho1(f, 'normal') * tamCifra * 0.85 <= ancho);
-                                        if (extra && 1.2 * (tamNombre + tamCifra * 1.85) <= alto) {
+                                        const extra = ritmo.find(f => ancho1(f, 'normal') * tamCifra * 0.85 <= ancho) || ritmo[ritmo.length - 1];
+                                        const tamExtra = Math.min(tamCifra * 0.85, ancho / ancho1(extra, 'normal'));
+                                        if (1.2 * (tamNombre + tamCifra + tamExtra) <= alto) {
                                             return { lineas: [nombre, cifra, extra],
-                                                fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }, { size: tamCifra * 0.85, weight: 'normal' }] };
+                                                fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }, { size: tamExtra, weight: 'normal' }] };
                                         }
                                     }
                                     return { lineas: [nombre, cifra], fuentes: [{ size: tamNombre, weight: 'bold' }, { size: tamCifra, weight: '600' }] };
