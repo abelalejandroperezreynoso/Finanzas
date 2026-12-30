@@ -14180,8 +14180,10 @@
                             // "% vs máximo" es cuánto ha bajado cada empresa desde su precio más alto en la bolsa (no depende
                             // de cuándo se compró); un grupo compara lo que vale con lo que valdría con todas en su máximo.
                             // "% Último mov." es lo mismo contra el precio de tu última compra o venta de esa empresa.
-                            const RENDIMIENTOS_TREEMAP_INVERSIONES = ['total', 'peso', 'ganancia', 'mensual', 'sostenido', 'plusvalia', 'maximo', 'movimiento'];
-                            const NOMBRES_RENDIMIENTO_TREEMAP = { total: '$ Total', peso: '% Portafolio', ganancia: '% Ganancia', mensual: '% Mensual', sostenido: '% Sostenido', plusvalia: '$ Plusvalía', maximo: '% vs máximo', movimiento: '% Último mov.' };
+                            // "$ Tamaño" no mira cuánto tienes: cada recuadro mide lo que vale la empresa en la bolsa (el color
+                            // sigue siendo lo que ganas o pierdes). Tus compras, dentro de una empresa, siguen midiendo tu dinero.
+                            const RENDIMIENTOS_TREEMAP_INVERSIONES = ['total', 'peso', 'ganancia', 'mensual', 'sostenido', 'plusvalia', 'maximo', 'movimiento', 'tamano'];
+                            const NOMBRES_RENDIMIENTO_TREEMAP = { total: '$ Total', peso: '% Portafolio', ganancia: '% Ganancia', mensual: '% Mensual', sostenido: '% Sostenido', plusvalia: '$ Plusvalía', maximo: '% vs máximo', movimiento: '% Último mov.', tamano: '$ Tamaño' };
                             let rendimientoTreemapInversiones = (function () {
                                 const guardado = localStorage.getItem('rendimientoTreemapInversiones');
                                 return RENDIMIENTOS_TREEMAP_INVERSIONES.indexOf(guardado) >= 0 ? guardado : 'total';
@@ -14339,6 +14341,7 @@
                                 const peso = cuantas / partes;
                                 return Object.assign({}, d, {
                                     partes: partes,
+                                    fraccionEmpresa: (d.fraccionEmpresa || 1) * peso,
                                     monto: d.monto * peso,
                                     real: d.real * peso,
                                     esperado: d.esperado * peso,
@@ -14431,6 +14434,7 @@
                                 const pct = peso * 100;
                                 return Object.assign({}, d, {
                                     partes: 1 / peso,
+                                    fraccionEmpresa: (d.fraccionEmpresa || 1) * peso,
                                     monto: d.monto * peso,
                                     real: d.real * peso,
                                     esperado: d.esperado * peso,
@@ -15615,6 +15619,64 @@
                                 try { localStorage.setItem('maximosHistoricos', JSON.stringify(maximosHistoricos)); } catch (e) { /* sin espacio */ }
                                 if (esVistaMaximo()) repintarTreemapCategorias();
                             }
+                            // ---- Lo que vale cada empresa en la bolsa (vista "$ Tamaño") ----
+                            // En millones de dólares. Finnhub deja 60 consultas por minuto, así que se piden por tandas; se
+                            // guardan una semana con el precio de ese día y mientras tanto se mueven con el precio.
+                            // 0 = no es una empresa (un ETF).
+                            const TANDA_TAMANOS = 30;
+                            const tamanosEmpresas = (function () {
+                                try { return JSON.parse(localStorage.getItem('tamanosEmpresas')) || {}; } catch (e) { return {}; }
+                            })();
+                            let pidiendoTamanos = false, ultimoIntentoTamanos = 0;
+                            const esVistaTamano = () => rendimientoTreemapInversiones === 'tamano';
+                            async function pedirTamanosEmpresas() {
+                                if (pidiendoTamanos || !clienteSupabase || Date.now() - ultimoIntentoTamanos < 20000) return;
+                                const vence = Date.now() - 7 * 86400000;
+                                const faltan = [...new Set((datosCategorias || [])
+                                    .filter(c => c.tipo === 'inversion' && c.ticker && !esCategoriaCajaGbm(c) && c.totalAcciones > 0)
+                                    .map(tickerDeMaximo))].filter(t => !tamanosEmpresas[t] || tamanosEmpresas[t].en < vence)
+                                    // Primero las que no tienen ningún dato
+                                    .sort((a, b) => !!tamanosEmpresas[a] - !!tamanosEmpresas[b]);
+                                if (!faltan.length) return;
+                                pidiendoTamanos = true;
+                                ultimoIntentoTamanos = Date.now();
+                                let llego = false;
+                                try {
+                                    const { data, error } = await clienteSupabase.functions.invoke('precios', { body: { tamanos: true, tickers: faltan.slice(0, TANDA_TAMANOS) } });
+                                    const tamanos = !error && data && data.tamanos;
+                                    Object.keys(tamanos || {}).forEach(t => {
+                                        if (!(tamanos[t] >= 0)) return;
+                                        tamanosEmpresas[t] = { valor: tamanos[t], precio: parseFloat(cachePreciosMercado[t]) || 0, en: Date.now() };
+                                        llego = true;
+                                    });
+                                } catch (e) { /* se queda lo guardado; se vuelve a intentar */ }
+                                pidiendoTamanos = false;
+                                if (llego) { try { localStorage.setItem('tamanosEmpresas', JSON.stringify(tamanosEmpresas)); } catch (e) { /* sin espacio */ } }
+                                if (!esVistaTamano()) return;
+                                if (llego) repintarTreemapCategorias();
+                                // La siguiente tanda (o lo que no contestó)
+                                if (faltan.length > TANDA_TAMANOS || !llego) setTimeout(() => { if (esVistaTamano()) pedirTamanosEmpresas(); }, 20500);
+                            }
+                            // null si todavía no se sabe (o es la caja); 0 si no es una empresa
+                            function tamanoEmpresaTreemap(d) {
+                                if (!d || d.esCaja) return null;
+                                if (d.tamanoEmpresa !== undefined) return d.tamanoEmpresa;
+                                const t = tickerDeMaximo(d.cat), x = t ? tamanosEmpresas[t] : null;
+                                if (!x) return null;
+                                const cambio = x.precio > 0 ? parseFloat(cachePreciosMercado[d.cat.ticker]) / x.precio : 1;
+                                // Un cambio así de grande en una semana es un split, no el precio
+                                return x.valor * (cambio > 0.6 && cambio < 1.6 ? cambio : 1) * (d.fraccionEmpresa || 1);
+                            }
+                            // La de un grupo es la suma de sus empresas
+                            function tamanoDeGrupo(piezas) {
+                                const v = piezas.map(tamanoEmpresaTreemap).filter(x => x !== null);
+                                return v.length ? v.reduce((a, b) => a + b, 0) : null;
+                            }
+                            // $4.95T, $231B, $3.8B (T = billones, B = miles de millones), de más completo a más corto
+                            const formasTamano = (millones) => {
+                                const [n, u] = millones >= 999500 ? [millones / 1e6, 'T'] : millones >= 999.5 ? [millones / 1000, 'B'] : [millones, 'M'];
+                                return [`$${n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2)}${u}`, `$${n >= 9.95 ? Math.round(n) : n.toFixed(1)}${u}`];
+                            };
                             // ---- Vistas de precio: contra su máximo o contra tu último movimiento ----
                             const esVistaMaximo = () => rendimientoTreemapInversiones === 'maximo';
                             const esVistaDePrecio = () => esVistaMaximo() || rendimientoTreemapInversiones === 'movimiento';
@@ -15686,7 +15748,8 @@
                                     }
                                 });
 
-                                return { valor, costo, conPrecio, meses: pesoMeses > 0 ? mesesPonderados / pesoMeses : 0, cambioPrecio: esVistaDePrecio() ? cambioPrecioDeGrupo(piezas) : null };
+                                return { valor, costo, conPrecio, meses: pesoMeses > 0 ? mesesPonderados / pesoMeses : 0, cambioPrecio: esVistaDePrecio() ? cambioPrecioDeGrupo(piezas) : null,
+                                    tamanoEmpresa: esVistaTamano() ? tamanoDeGrupo(piezas) : null };
                             }
 
                             // A qué ritmo ha rendido el grupo entero. Sin una sola empresa que cotice no hay
@@ -15695,6 +15758,7 @@
                             function ponerRitmoGrupoTreemap(tile, resumen) {
                                 const { valor, costo, conPrecio, meses } = resumen;
                                 tile.cambioPrecio = resumen.cambioPrecio;
+                                tile.tamanoEmpresa = resumen.tamanoEmpresa;
                                 if (conPrecio && meses > 0 && costo > 0) {
                                     tile.meses = meses;
                                     tile.mensual = ((valor - costo) / costo) * 100 / divisorMeses(meses);
@@ -15836,11 +15900,14 @@
                             // Lo que se suma de cada empresa (por la parte que le toca a la zona): lo que vale, lo que costó,
                             // la plusvalía y, de las que tienen ritmo, lo necesario para sacar el rendimiento por mes como el
                             // pie de los cuadros (los meses se ponderan por lo que costó)
-                            const cifrasVaciasMapaMundo = () => ({ valor: 0, costo: 0, plus: 0, rCosto: 0, rValor: 0, rMeses: 0, mHoy: 0, mAntes: 0 });
+                            let vecesEmpresaMundo = {};
+                            const cifrasVaciasMapaMundo = () => ({ valor: 0, costo: 0, plus: 0, rCosto: 0, rValor: 0, rMeses: 0, mHoy: 0, mAntes: 0, tamano: 0 });
                             function acumularCifrasMapaMundo(a, d, f) {
                                 const valor = (d.real !== undefined ? d.real : d.monto) * f;
                                 const costo = (d.esperado !== undefined ? d.esperado : d.monto) * f;
                                 a.valor += valor; a.costo += costo;
+                                // La misma empresa en dos cuentas cuenta una vez
+                                if (esVistaTamano()) a.tamano += (tamanoEmpresaTreemap(d) || 0) * f / (vecesEmpresaMundo[tickerDeMaximo(d.cat)] || 1);
                                 const cambio = esVistaDePrecio() ? cambioPrecioTreemap(d) : null;
                                 if (cambio !== null && cambio > -100) { a.mHoy += valor; a.mAntes += valor / (1 + cambio / 100); }
                                 if (d.esperado > 0 && d.real !== undefined) a.plus += (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) * f;
@@ -15868,6 +15935,7 @@
                                 else if (vista === 'ganancia' && x.costo > 0) { texto = `${signo(total)}${Math.abs(total).toFixed(1)}%`; numero = total; }
                                 else if (vista === 'plusvalia') { texto = dinero(x.plus); numero = x.plus; }
                                 else if (vista === 'peso') { texto = fMoneda(x.valor); numero = null; }
+                                else if (vista === 'tamano') { texto = x.tamano > 0 ? formasTamano(x.tamano)[0] : ''; numero = null; }
                                 else { texto = fMoneda(x.valor); numero = x.valor - x.costo; }
                                 const color = vista === 'mensual' && mensual !== null ? colorTonosInversion(mensual, ESCALA_TONOS_MENSUAL)
                                     : vista === 'sostenido' && mensual !== null ? colorTonosInversion(mensual * meses)
@@ -16040,6 +16108,8 @@
                             }
 
                             function pintarMapaMundoInversiones(contenedor, totalEl, empresas) {
+                                vecesEmpresaMundo = {};
+                                empresas.forEach(d => { const t = tickerDeMaximo(d.cat); if (t) vecesEmpresaMundo[t] = (vecesEmpresaMundo[t] || 0) + 1; });
                                 const mapa = window.MAPA_MUNDO;
                                 const { areas, total } = areasMapaMundo(empresas);
                                 if (seleccionMapaMundo && !areas[seleccionMapaMundo]) seleccionMapaMundo = null;
@@ -17085,7 +17155,10 @@
                                 const plusvaliaDe = (d) => d.esperado > 0 && d.real !== undefined
                                     ? (d.real - d.esperado) * (d.meses !== undefined ? Math.min(1, d.meses) : 1) : 0;
                                 // En estas dos vistas el tamaño no es lo que vale: los recuadros van de un solo color
-                                const tamanoNoEsValor = vistaSostenida || vistaPlusvalia;
+                                // Dentro de una empresa no aplica: ahí los recuadros son tus compras
+                                const vistaTamano = esPortafolio && esVistaTamano() && !empresaTreemapInversiones;
+                                if (vistaTamano) pedirTamanosEmpresas();
+                                const tamanoNoEsValor = vistaSostenida || vistaPlusvalia || vistaTamano;
                                 const porSector = esPortafolio && agrupaPorSectorTreemap();
                                 // Con sectores propios: un recuadro por sector, o las empresas agrupadas en su sector
                                 const empresasEnSectores = porSector && formaSectoresTreemap === 'empresas';
@@ -17605,9 +17678,9 @@
                                 const totalCategorias = (conSubsectores || conSectoresPropios || conPaisesSolos) ? new Set(datos.map(d => String(d.id))).size : datos.length;
                                 // El tamaño de cada recuadro: lo que vale, o en "Sostenido" el ritmo por los meses. Lo
                                 // que no tiene ritmo, o va plano, queda diminuto en vez de desaparecer (se ve con zoom).
-                                const medidaTamano = vistaSostenida ? sostenidoDe : vistaPlusvalia ? plusvaliaDe : null;
+                                const medidaTamano = vistaSostenida ? sostenidoDe : vistaPlusvalia ? plusvaliaDe : vistaTamano ? (d) => tamanoEmpresaTreemap(d) || 0 : null;
                                 const minimoTamano = !medidaTamano ? 0
-                                    : Math.max(0.01, datos.reduce((m, d) => Math.max(m, Math.abs(medidaTamano(d))), 0) * 0.002);
+                                    : Math.max(0.01, datos.reduce((m, d) => Math.max(m, Math.abs(medidaTamano(d))), 0) * (vistaTamano ? 0.0005 : 0.002));
                                 datos.forEach(d => { d.tamanoMapa = medidaTamano ? Math.max(Math.abs(medidaTamano(d)), minimoTamano) : d.monto; });
                                 // Las barras son recuadros más del mapa (sector, industria); las empresas van dentro, en
                                 // el último nivel.
@@ -17750,11 +17823,13 @@
                                         : [`${pctG >= 0 ? '+' : ''}${pctG.toFixed(1)}%`, `${pctG >= 0 ? '+' : ''}${Math.abs(pctG) >= 9.95 ? Math.round(pctG) : pctG.toFixed(1)}%`];
                                     // En "Total", lo que vale hoy la posición (lo invertido con su ganancia o pérdida)
                                     const valor = [fMoneda(valorD), redondo(valorD), montoCompactoTreemap(valorD)];
+                                    const tamanoD = vistaTamano ? tamanoEmpresaTreemap(d) : null;
                                     const cambioD = vistaPrecio ? cambioPrecioTreemap(d) : null;
                                     const formas = vistaPeso ? peso : vistaGananciaPct ? pctGanancia
                                         : vistaPrecio ? (d.esCaja ? valor : cambioD === null ? ['—'] : [textoCambioPrecio(cambioD), textoCambioPrecio(cambioD, 0)])
                                         : (vistaMensual || vistaSostenida) && hayRitmo ? ritmo
-                                        : vistaTotal ? valor : dinero;
+                                        : vistaTamano ? (tamanoD > 0 ? formasTamano(tamanoD) : d.esCaja ? valor : [tamanoD === null ? '…' : '—'])
+                                        : vistaTotal || esVistaTamano() ? valor : dinero;
 
                                     // Dos renglones: nombre y cifra
                                     let tamNombre = Math.min(Math.min(w, h) * 0.25, ancho / ancho1(nombre, 'bold'));

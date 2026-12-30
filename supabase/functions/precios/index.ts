@@ -26,6 +26,10 @@
 //
 // Con maximos, el precio más alto que ha tenido cada uno en la bolsa (ya ajustado por splits):
 //   { maximos: true, tickers: ["AAPL"] } → { maximos: { AAPL: 360.83 } }
+//
+// Con tamanos, lo que vale cada empresa en la bolsa, en millones de dólares (de Finnhub; 0 si no es una
+// empresa, como un ETF). Lo que no contestó no viene, para volver a pedirlo:
+//   { tamanos: true, tickers: ["AAPL", "SPY"] } → { tamanos: { AAPL: 4995600, SPY: 0 } }
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -118,6 +122,35 @@ async function maximoYahoo(simbolo: string): Promise<number | null> {
   return altos.length && maximo > 0 ? Math.round(maximo * 10000) / 10000 : null;
 }
 
+// La misma clave gratuita que usa la app (60 consultas por minuto)
+const TOKEN_FINNHUB = "d9c0gnpr01qnupcs8atgd9c0gnpr01qnupcs8au0";
+
+// Finnhub da el valor en la moneda en que reporta la empresa (TSM en dólares taiwaneses, ASML en euros)
+async function tamanosEmpresas(tickers: string[]): Promise<Record<string, number>> {
+  const cambios: Record<string, Promise<number | null>> = {};
+  const salida: Record<string, number> = {};
+  await enTandas(tickers, async (t) => {
+    let p: Json;
+    try {
+      const r = await fetch(`https://finnhub.io/api/v1/stock/profile2?symbol=${encodeURIComponent(t.replace("-", "."))}&token=${TOKEN_FINNHUB}`,
+        { signal: AbortSignal.timeout(ESPERA_MS) });
+      if (!r.ok) { await r.body?.cancel(); return; }
+      p = await r.json();
+    } catch { return; }
+    const valor = Number(p?.marketCapitalization) || 0;
+    const moneda = String(p?.currency || "USD").toUpperCase();
+    if (!(valor > 0) || moneda === "USD") { salida[t] = Math.round(valor * 10) / 10; return; }
+    const [cambio, precio] = await Promise.all([cambios[moneda] ??= precioYahoo(`${moneda}USD=X`), precioYahoo(t)]);
+    if (!cambio) return;
+    // A veces (Spotify) ya viene en dólares aunque diga otra moneda: si acciones por precio da eso mismo, no se convierte
+    const directo = (Number(p?.shareOutstanding) || 0) * (precio ?? 0);
+    const lejos = (x: number) => Math.abs(x / directo - 1);
+    const yaEnDolares = directo > 0 && lejos(valor) < 0.04 && lejos(valor) < lejos(valor * cambio);
+    salida[t] = Math.round(valor * (yaEnDolares ? 1 : cambio) * 10) / 10;
+  });
+  return salida;
+}
+
 const DIA_S = 86400;
 const MAXIMO_DIARIOS = 6000;
 const enSegundos = (dia: string) => Math.floor(Date.parse(`${dia}T00:00:00Z`) / 1000);
@@ -205,6 +238,8 @@ Deno.serve(async (req) => {
     const maximos = await enTandas(tickers, async (t) => [t, await maximoYahoo(t)] as const);
     return responder({ maximos: Object.fromEntries(maximos.filter(([, m]) => m !== null)) });
   }
+
+  if (entrada?.tamanos) return responder({ tamanos: await tamanosEmpresas(tickers) });
 
   const dia = String(entrada?.dia ?? "");
   if (/^\d{4}-\d{2}-\d{2}$/.test(dia)) {

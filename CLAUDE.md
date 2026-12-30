@@ -126,6 +126,8 @@ y súbelos ahí; la rama puede quedar igual que `main`.
   Con dos o más marcadas sigue la comparación de lo ganado. Con `maximos` da el precio más alto de cada empresa en su historia,
   para la vista "% vs máximo" del mapa (`cambioPrecioTreemap`; se guarda en el teléfono y se pide una vez al día; en un grupo, lo que vale
   contra lo que valdría con todas en su máximo). "% Último mov." es igual pero contra el precio de la última compra o venta de esa empresa, en cualquier cuenta.
+  Con `tamanos` da lo que vale cada empresa en la bolsa (Finnhub, ya en dólares; 0 si es un ETF) para la vista "$ Tamaño"
+  (`tamanoEmpresaTreemap`): el recuadro mide la empresa, no tu dinero. Va por tandas de 30 y se guarda una semana en el teléfono.
 - `supabase/functions/avisos/`: entrega las notificaciones push (Web Push). No toca la
   base: la tarea `avisos-pagos` de pg_cron (8:00 hora de México) arma los avisos con
   `recordatorios` y `suscripciones_push` y se los pasa con el secreto del Vault
