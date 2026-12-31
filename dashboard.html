@@ -5581,6 +5581,8 @@
                                             // Dos varas pueden tener un sector que se llame igual y no ser el
                                             // mismo grupo de empresas: cambiar de vara tiene que rehacer la curva.
                                             agrupacion: agrupacionTreemapInversiones,
+                                            // En "$ Tamaño" cada empresa va entera en un solo sector: la curva del sector cambia
+                                            enteras: !!(donde.sector || donde.comparar) && esVistaTamano(),
                                             categoria: donde.categoria || null,
                                             moneda: monedaTreemapInversiones,
                                             // Lo marcado en el mapa para comparar, con sus colores
@@ -17291,8 +17293,6 @@
                                     tolerancia: vistaAccesible ? toleranciaTreemapInversiones : 0,
                                     cuenta: cuentaAbierta ? String(cuentaAbierta.id) : null,
                                     sector: sectorAbierto || null,
-                                    // En "$ Tamaño" cada empresa va entera en un solo sector: la curva del sector cambia
-                                    ...(sectorAbierto && esVistaTamano() ? { enteras: true } : {}),
                                     subsector: subsectorAbierto || null,
                                     gicsSector: sectorGicsAbierto || null,
                                     gicsIndustria: industriaGicsAbierta || null,
