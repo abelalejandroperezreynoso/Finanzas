@@ -5754,6 +5754,7 @@
                                             borderColor: lineaCurvaDesdeCero,
                                             borderWidth: 1,
                                             pointRadius: 0,
+                                            pointHoverRadius: 2,
                                             pointBackgroundColor: colorPunto,
                                             pointBorderColor: colorPunto,
                                             pointHoverBackgroundColor: colorPunto,
@@ -6624,9 +6625,9 @@
                                                 [puntos[tramo[0]], puntos[tramo[1]]].forEach(p => {
                                                     if (!p || p.skip || !isFinite(p.y)) return;
                                                     c.beginPath();
-                                                    c.arc(p.x, p.y, 5, 0, Math.PI * 2);
+                                                    c.arc(p.x, p.y, 3, 0, Math.PI * 2);
                                                     c.fill();
-                                                    c.lineWidth = 1.5;
+                                                    c.lineWidth = 1;
                                                     c.strokeStyle = '#000000';
                                                     c.stroke();
                                                 });
@@ -6881,7 +6882,7 @@
                                                     borderColor: l.sel.color,
                                                     borderWidth: 1, // igual que la curva normal (estiloCurva)
                                                     pointRadius: 0,
-                                                    pointHoverRadius: 3.5,
+                                                    pointHoverRadius: 2,
                                                     pointBackgroundColor: l.sel.color,
                                                     pointBorderColor: l.sel.color,
                                                     pointHoverBackgroundColor: l.sel.color,
@@ -7041,7 +7042,7 @@
                                                     borderColor: unica ? colorUnica : l.sel.color,
                                                     borderWidth: 2,
                                                     pointRadius: 0,
-                                                    pointHoverRadius: 3.5,
+                                                    pointHoverRadius: 2,
                                                     pointBackgroundColor: unica ? colorUnica : l.sel.color,
                                                     pointBorderColor: unica ? colorUnica : l.sel.color,
                                                     pointHoverBackgroundColor: unica ? colorUnica : l.sel.color,
