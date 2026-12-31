@@ -6487,11 +6487,7 @@
                                     // Quita la gráfica anterior del lienzo y los oyentes que la acompañaban
                                     function soltarCurva(destino, lienzo) {
                                         if (destino.chart) { destino.chart.destroy(); destino.chart = null; }
-                                        if (lienzo._snapBackHandler) {
-                                            lienzo.removeEventListener('mouseleave', lienzo._snapBackHandler);
-                                            lienzo.removeEventListener('touchend', lienzo._snapBackHandler);
-                                            lienzo._snapBackHandler = null;
-                                        }
+                                        dejarDeAtenderSoltar(lienzo);
                                     }
 
                                     // La raya punteada del cero (en la vista Hoy, el cierre anterior)
@@ -6639,6 +6635,34 @@
                                         }
                                     };
 
+                                    // Al soltar una gráfica, vuelve a su punto. El iPhone a veces cancela el toque en vez de
+                                    // terminarlo, y tras un toque corto manda además un ratón fantasma donde estaba el dedo,
+                                    // que volvía a marcar ese día: se ignora hasta un segundo después de soltar.
+                                    function atenderSoltar(lienzo, volver) {
+                                        dejarDeAtenderSoltar(lienzo);
+                                        Chart.register(pluginRatonFantasma);
+                                        const alTocar = () => { lienzo._soltadoEn = 0; };
+                                        const alLevantar = (e) => {
+                                            if (e.touches.length === 0) lienzo._soltadoEn = performance.now();
+                                            volver();
+                                        };
+                                        const oyentes = [['touchstart', alTocar], ['touchend', alLevantar], ['touchcancel', alLevantar], ['mouseleave', volver]];
+                                        oyentes.forEach(([t, f]) => lienzo.addEventListener(t, f, { passive: true }));
+                                        lienzo._quitarSoltar = () => oyentes.forEach(([t, f]) => lienzo.removeEventListener(t, f));
+                                    }
+                                    function dejarDeAtenderSoltar(lienzo) {
+                                        if (lienzo._quitarSoltar) lienzo._quitarSoltar();
+                                        lienzo._quitarSoltar = null;
+                                    }
+                                    const pluginRatonFantasma = {
+                                        id: 'ratonFantasma',
+                                        beforeEvent: (chart, args) => {
+                                            const en = chart.canvas && chart.canvas._soltadoEn;
+                                            if (en && performance.now() - en < 1000 && /^(mouse(?!out)|click)/.test(args.event.type)) return false;
+                                        }
+                                    };
+                                    // fin atenderSoltar
+
                                     // Al soltar, la tarjeta vuelve al último punto dibujado; con dos dedos se marca un
                                     // tramo. Lo comparten la curva sola y la comparación.
                                     function conectarGestosCurva(destino, lienzo, ultimo, escribirDia, escribirTramo) {
@@ -6661,9 +6685,7 @@
                                         };
 
                                         volverAlUltimo();
-                                        lienzo._snapBackHandler = volverAlUltimo;
-                                        lienzo.addEventListener('mouseleave', lienzo._snapBackHandler);
-                                        lienzo.addEventListener('touchend', lienzo._snapBackHandler, { passive: true });
+                                        atenderSoltar(lienzo, volverAlUltimo);
 
                                         // Con dos dedos se marca el tramo. Se atiende en el propio lienzo y sin
                                         // "passive" para poder impedir que el navegador lo tome por un pellizco
@@ -14046,9 +14068,7 @@
 
                                 forzarMesActual();
 
-                                canvas._snapBackHandler = forzarMesActual;
-                                canvas.addEventListener('mouseleave', canvas._snapBackHandler);
-                                canvas.addEventListener('touchend', canvas._snapBackHandler, { passive: true });
+                                atenderSoltar(canvas, forzarMesActual);
                             }
 
                             // ===== MAPA DE CATEGORÍAS DE LA PANTALLA PRINCIPAL =====
@@ -19016,10 +19036,7 @@
                                     firmaGraficoDiario = firma;
                                 } else firmaGraficoDiario = '';
 
-                                if (canvas._snapBackHandler) {
-                                    canvas.removeEventListener('mouseleave', canvas._snapBackHandler);
-                                    canvas.removeEventListener('touchend', canvas._snapBackHandler);
-                                }
+                                dejarDeAtenderSoltar(canvas);
 
                                 if (modoGrafica === 'mensual') {
                                     renderizarGraficoMensual(datosGraf, balanceInicial, canvas);
@@ -19251,9 +19268,7 @@
 
             forzarDiaActual();
 
-            canvas._snapBackHandler = forzarDiaActual;
-            canvas.addEventListener('mouseleave', canvas._snapBackHandler);
-            canvas.addEventListener('touchend', canvas._snapBackHandler, { passive: true });
+            atenderSoltar(canvas, forzarDiaActual);
         }
 
                             async function eliminar(tabla, id) {
