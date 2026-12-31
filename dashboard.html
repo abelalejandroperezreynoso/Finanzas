@@ -5767,8 +5767,8 @@
                                     }
 
                                     // La raya que marca el día que se está leyendo. Sin dedo encima se
-                                    // queda en el día que cada gráfica tenga por suyo —hoy en el balance, el
-                                    // último dibujado en la curva—, que es el que sus cifras están contando.
+                                    // queda en hoy en el balance (ahí separa lo real de lo proyectado); la curva
+                                    // no enseña ni raya ni punto, y sus cifras son las del último día.
                                     //
                                     // Las dos gráficas de la tarjeta la comparten: es la misma pieza del mismo
                                     // dibujo, y tenerla escrita dos veces era arriesgarse a que una se quedara
@@ -6663,7 +6663,7 @@
                                     };
                                     // fin atenderSoltar
 
-                                    // Al soltar, la tarjeta vuelve al último punto dibujado; con dos dedos se marca un
+                                    // Al soltar, las cifras vuelven al último día y el punto se quita; con dos dedos se marca un
                                     // tramo. Lo comparten la curva sola y la comparación.
                                     function conectarGestosCurva(destino, lienzo, ultimo, escribirDia, escribirTramo) {
                                         destino.chart.$escribirTramo = escribirTramo;
@@ -6676,9 +6676,8 @@
                                         const volverAlUltimo = () => {
                                             setTimeout(() => {
                                                 if (destino.chart !== grafica) return;
-                                                grafica.setActiveElements(grafica.data.datasets
-                                                    .map((ds, k) => ({ datasetIndex: k, index: ultimo }))
-                                                    .filter(a => grafica.data.datasets[a.datasetIndex].data[ultimo] !== null));
+                                                // Sin dedo encima no se marca nada: ni punto ni raya
+                                                grafica.setActiveElements([]);
                                                 grafica.update();
                                                 escribirDia(ultimo);
                                             }, 10);
@@ -6911,7 +6910,7 @@
                                                 }
                                             },
                                             // El cero de todas: sin él no se ve cuál va ganando y cuál perdiendo
-                                            plugins: [crearPluginLineaCero(true), pluginMarcasCompraVenta, crearPluginLineaVertical(ultimo, 'rgba(255, 255, 255, 0.45)'), pluginTramoDosDedos]
+                                            plugins: [crearPluginLineaCero(true), pluginMarcasCompraVenta, crearPluginLineaVertical(-1, 'rgba(255, 255, 255, 0.45)'), pluginTramoDosDedos]
                                         });
 
                                         conectarGestosCurva(destino, lienzo, ultimo, escribirDia, escribirTramo);
@@ -7066,7 +7065,7 @@
                                                 scales: { x: { display: false }, y: { display: false, suggestedMin: 0 } },
                                                 plugins: { legend: { display: false }, tooltip: { enabled: false } }
                                             },
-                                            plugins: [crearPluginLineaVertical(ultimo, unica ? `rgba(${rgbUnica}, 0.7)` : 'rgba(255, 255, 255, 0.45)'), pluginTramoDosDedos]
+                                            plugins: [crearPluginLineaVertical(-1, unica ? `rgba(${rgbUnica}, 0.7)` : 'rgba(255, 255, 255, 0.45)'), pluginTramoDosDedos]
                                         });
 
                                         conectarGestosCurva(destino, lienzo, ultimo, escribirDia, escribirTramo);
@@ -7317,7 +7316,7 @@
                                                     tooltip: { enabled: false }
                                                 }
                                             },
-                                            plugins: [pluginCierreAnterior, pluginMarcasCompraVenta, crearPluginLineaVertical(ultimo), pluginTramoDosDedos]
+                                            plugins: [pluginCierreAnterior, pluginMarcasCompraVenta, crearPluginLineaVertical(-1), pluginTramoDosDedos]
                                         });
 
                                         conectarGestosCurva(destino, lienzo, ultimo, escribirDia, escribirTramo);
