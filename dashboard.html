@@ -14558,6 +14558,114 @@
                             // A partir de aquí el dedo está desplazando la pantalla, no señalando un recuadro
                             const TOLERANCIA_ARRASTRE_TREEMAP = 10;
 
+                            // ---- Cambio de vista animado: cada recuadro viaja de donde estaba a donde queda ----
+                            // Se guarda una foto del mapa anterior y, con el nuevo ya dibujado debajo, una capa encima
+                            // mueve los recuadros. Sólo en Inversiones; el mapa de verdad no espera a que termine.
+                            const MS_CAMBIO_TREEMAP = 550;
+                            let capaCambioTreemap = null;
+                            function quitarCapaCambioTreemap() {
+                                if (!capaCambioTreemap) return;
+                                cancelAnimationFrame(capaCambioTreemap.cuadro);
+                                capaCambioTreemap.lienzo.remove();
+                                capaCambioTreemap = null;
+                            }
+                            // Copia del lienzo y dónde está cada recuadro en pantalla (con el zoom que haya)
+                            function fotoTreemap() {
+                                const chart = miTreemapCategorias;
+                                if (!chart || !chart.piezasTreemap || !chart.canvas || !chart.canvas.isConnected || !(chart.width > 0) || !(chart.canvas.width > 0)) return null;
+                                const lienzo = document.createElement('canvas');
+                                lienzo.width = chart.canvas.width;
+                                lienzo.height = chart.canvas.height;
+                                lienzo.getContext('2d').drawImage(chart.canvas, 0, 0);
+                                return { lienzo, w: chart.width, h: chart.height, k: lienzo.width / chart.width,
+                                    piezas: chart.piezasTreemap().map(p => ({ ...p,
+                                        x: p.x * zoomTreemap + desplazaXTreemap, y: p.y * zoomTreemap + desplazaYTreemap,
+                                        w: p.w * zoomTreemap, h: p.h * zoomTreemap })) };
+                            }
+                            function repintarTreemapAnimado() {
+                                let quieto = false;
+                                try { quieto = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* sin soporte */ }
+                                const antes = quieto ? null : fotoTreemap();
+                                quitarCapaCambioTreemap();
+                                repintarTreemapCategorias();
+                                const despues = antes ? fotoTreemap() : null;
+                                const marco = document.getElementById('zoomTreemap');
+                                if (!despues || !marco || Math.abs(antes.w - despues.w) > 1 || Math.abs(antes.h - despues.h) > 1) return;
+
+                                // De dónde a dónde va cada uno. Una empresa partida en dos sectores se junta (o se separa)
+                                const igual = {}, porId = {}, nuevoPorId = {}, usadas = new Set(), viajes = [];
+                                antes.piezas.forEach(p => { igual[p.clave] = p; if (!porId[p.id] || porId[p.id].w * porId[p.id].h < p.w * p.h) porId[p.id] = p; });
+                                despues.piezas.forEach(p => { if (!nuevoPorId[p.id] || nuevoPorId[p.id].w * nuevoPorId[p.id].h < p.w * p.h) nuevoPorId[p.id] = p; });
+                                // De un cuadro por sector a sus empresas (o al revés): salen de su cuadro, ya acomodadas
+                                let hayAlgo = false;
+                                const areaDe = (grupo, foto) => {
+                                    const del = foto.piezas.filter(p => p.grupo === grupo);
+                                    if (!del.length) return null;
+                                    const x = Math.min(...del.map(p => p.x)), y = Math.min(...del.map(p => p.y));
+                                    return { x, y, w: Math.max(...del.map(p => p.x + p.w)) - x, h: Math.max(...del.map(p => p.y + p.h)) - y };
+                                };
+                                const abrirDe = (p, foto, cuadros) => {
+                                    const c = p.grupo ? cuadros[`e|${p.grupo}`] : null, u = c ? areaDe(p.grupo, foto) : null;
+                                    return u ? { x: c.x + (p.x - u.x) / u.w * c.w, y: c.y + (p.y - u.y) / u.h * c.h, w: p.w / u.w * c.w, h: p.h / u.h * c.h } : null;
+                                };
+                                despues.piezas.forEach(n => {
+                                    const a = igual[n.clave] || porId[n.id] || null;
+                                    if (a) usadas.add(a);
+                                    viajes.push({ a, n, desde: a || abrirDe(n, despues, porId) || n });
+                                    if (!a && porId[`e|${n.grupo}`]) hayAlgo = true;
+                                });
+                                antes.piezas.forEach(a => {
+                                    if (usadas.has(a)) return;
+                                    const sector = nuevoPorId[`e|${a.grupo}`];
+                                    if (sector) hayAlgo = true;
+                                    viajes.unshift({ a, n: null, desde: a, hacia: nuevoPorId[a.id] || abrirDe(a, antes, nuevoPorId)
+                                        || (a.id.startsWith('e|') && areaDe(a.id.slice(2), despues)) || a });
+                                });
+                                // Sin nada en común (otra capa) no hay viaje que enseñar
+                                if (!usadas.size && !hayAlgo) return;
+                                viajes.sort((x, y) => (y.n ? y.n.w * y.n.h : 1e9) - (x.n ? x.n.w * x.n.h : 1e9));
+
+                                const lienzo = document.createElement('canvas');
+                                // En movimiento basta con el doble de puntos (el iPhone tiene el triple): va más fluido
+                                const k = Math.min(2, despues.k);
+                                lienzo.width = Math.round(despues.w * k);
+                                lienzo.height = Math.round(despues.h * k);
+                                lienzo.style.cssText = 'position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;';
+                                marco.appendChild(lienzo);
+                                const ctx = lienzo.getContext('2d');
+                                // El fondo del recuadro es una tira de su orilla estirada; encima va su texto sin deformarse
+                                const pintar = (foto, p, q, alfa) => {
+                                    const m = Math.min(1, p.w / 4, p.h / 4), sw = (p.w - 2 * m) * foto.k, sh = (p.h - 2 * m) * foto.k;
+                                    const sx = (p.x + m) * foto.k, sy = (p.y + m) * foto.k;
+                                    const x = q.x * k + 1, y = q.y * k + 1, w = q.w * k - 2, h = q.h * k - 2;
+                                    if (!(sw >= 1) || !(sh >= 1) || !(w > 0) || !(h > 0) || alfa <= 0) return;
+                                    ctx.globalAlpha = alfa;
+                                    ctx.drawImage(foto.lienzo, sx, sy, 1, sh, x, y, w, h);
+                                    const e = Math.min(w / sw, h / sh);
+                                    ctx.drawImage(foto.lienzo, sx, sy, sw, sh, x + (w - sw * e) / 2, y + (h - sh * e) / 2, sw * e, sh * e);
+                                };
+                                const capa = capaCambioTreemap = { lienzo, cuadro: 0 };
+                                let inicio = null;
+                                const paso = (ahora) => {
+                                    if (capaCambioTreemap !== capa) return;
+                                    if (inicio === null) inicio = ahora;
+                                    const t = Math.min(1, (ahora - inicio) / MS_CAMBIO_TREEMAP);
+                                    if (t >= 1 || !lienzo.isConnected) { quitarCapaCambioTreemap(); return; }
+                                    const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+                                    ctx.globalAlpha = 1;
+                                    ctx.fillStyle = '#000000';
+                                    ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+                                    viajes.forEach(({ a, n, desde: de, hacia }) => {
+                                        const a2 = n || hacia;
+                                        const q = { x: de.x + (a2.x - de.x) * e, y: de.y + (a2.y - de.y) * e, w: de.w + (a2.w - de.w) * e, h: de.h + (a2.h - de.h) * e };
+                                        if (a) pintar(antes, a, q, n ? 1 : 1 - e);
+                                        if (n) pintar(despues, n, q, e);
+                                    });
+                                    capa.cuadro = requestAnimationFrame(paso);
+                                };
+                                paso(performance.now());
+                            }
+
                             function repintarTreemapCategorias() {
                                 renderizarTreemapCategorias(contextoTreemapCategorias.meses, contextoTreemapCategorias.indice);
                             }
@@ -15669,7 +15777,7 @@
                                 pidiendoTamanos = false;
                                 if (llego) { try { localStorage.setItem('tamanosEmpresas', JSON.stringify(tamanosEmpresas)); } catch (e) { /* sin espacio */ } }
                                 if (!esVistaTamano()) return;
-                                if (llego) repintarTreemapCategorias();
+                                if (llego) repintarTreemapAnimado();
                                 // La siguiente tanda (o lo que no contestó)
                                 if (faltan.length > TANDA_TAMANOS || !llego) setTimeout(() => { if (esVistaTamano()) pedirTamanosEmpresas(); }, 20500);
                             }
@@ -16348,13 +16456,13 @@
                                 vistaTreemapInversiones = toleranciaTreemapInversiones >= 100 ? 'todo' : 'accesible';
                                 localStorage.setItem('toleranciaTreemapInversiones', String(toleranciaTreemapInversiones));
                                 localStorage.setItem('vistaTreemapInversiones', vistaTreemapInversiones);
-                                repintarTreemapCategorias();
+                                repintarTreemapAnimado();
                             }
 
                             function cambiarRendimientoTreemapInversiones(modo) {
                                 rendimientoTreemapInversiones = RENDIMIENTOS_TREEMAP_INVERSIONES.indexOf(modo) >= 0 ? modo : 'total';
                                 localStorage.setItem('rendimientoTreemapInversiones', rendimientoTreemapInversiones);
-                                repintarTreemapCategorias();
+                                repintarTreemapAnimado();
                             }
 
                             // Cambiar de agrupación deshace el camino andado dentro de la cuenta: la empresa
@@ -16368,7 +16476,7 @@
                                 localStorage.setItem('agrupacionTreemapInversiones', agrupacionTreemapInversiones);
                                 sectorTreemapInversiones = null;
                                 empresaTreemapInversiones = null;
-                                repintarTreemapCategorias();
+                                repintarTreemapAnimado();
                             }
 
                             // La agrupación y el "Mostrar" ya no tienen pastilla: cada uno se alterna por su
@@ -16385,7 +16493,7 @@
                                     } catch (e) { /* sin almacenamiento */ }
                                     subsectorTreemapInversiones = null;
                                     empresaTreemapInversiones = null;
-                                    repintarTreemapCategorias();
+                                    repintarTreemapAnimado();
                                     return;
                                 }
                                 formaSectoresTreemap = formaSectoresTreemap === 'empresas' ? 'cuadros' : 'empresas';
@@ -16393,7 +16501,7 @@
                                 // Dentro de un sector se queda en él: sólo cambia cómo se ven sus subsectores
                                 subsectorTreemapInversiones = null;
                                 empresaTreemapInversiones = null;
-                                repintarTreemapCategorias();
+                                repintarTreemapAnimado();
                             }
 
                             function alternarAgrupacionTreemapInversiones() {
@@ -18707,6 +18815,26 @@
                                 });
                                 // Tras girar el teléfono, el desplazamiento se vuelve a acomodar al nuevo tamaño
                                 limitarZoomTreemap(miTreemapCategorias);
+                                // Dónde quedó cada recuadro y cada barra de título, para animar el cambio de vista
+                                if (esPortafolio) {
+                                    const chartTreemap = miTreemapCategorias;
+                                    chartTreemap.piezasTreemap = () => {
+                                        const nodos = chartTreemap.data.datasets[0].data;
+                                        const cajas = chartTreemap.getDatasetMeta(0).data.map((el, i) => ({ raw: nodos[i], x: el.x, y: el.y, w: el.width, h: el.height }));
+                                        return cajas.map((c, i) => {
+                                            const lugar = { x: c.x, y: c.y, w: c.w, h: c.h };
+                                            if (!esBarraSector(c.raw)) {
+                                                const d = buscarDato(c.raw);
+                                                return d ? { ...lugar, grupo: d.sectorMapa || '', id: `e|${d.id}`, clave: `e|${d.id}|${d.sectorMapa || ''}|${d.subsectorMapa || ''}|${d.paisMapa || ''}` } : null;
+                                            }
+                                            // De un grupo sólo viaja su barra: lo de abajo son sus empresas
+                                            const dentro = cajas.filter((o, j) => j !== i && o.raw.l > c.raw.l && o.x >= c.x - 1 && o.y >= c.y - 1
+                                                && o.x + o.w <= c.x + c.w + 1 && o.y + o.h <= c.y + c.h + 1);
+                                            const alto = dentro.length ? Math.min(...dentro.map(o => o.y)) - c.y : c.h;
+                                            return alto > 0.5 ? { ...lugar, h: alto, grupo: c.raw.l === 0 ? c.raw.g : '', id: `g|${c.raw.l}|${c.raw.g}`, clave: `g|${c.raw.l}|${c.raw.g}` } : null;
+                                        }).filter(Boolean);
+                                    };
+                                }
 
                                 // El portafolio es el único mapa con capas, y por eso el único que necesita separar
                                 // los dos gestos. Un toque baja una capa y, cuando ya no hay nada debajo, abre la
