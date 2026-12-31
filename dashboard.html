@@ -14393,6 +14393,20 @@
                                     : pesosVigentesDeCategoria(cat, divs.map(d => d.clave));
                                 const total = divs.length || 1;
                                 const delSector = (sec) => divs.filter(d => d.sec === sec);
+                                // En "$ Tamaño" la empresa no se parte: va entera en el sector donde más participa (y
+                                // dentro, en su subsector más grande). Con empate, el primero que se escribió.
+                                if (esVistaTamano() && !porRegionesTreemap() && divs.length > 1) {
+                                    const peso = (lista) => lista.reduce((t, d) => t + (pesos ? pesos[d.clave] || 0 : 1), 0);
+                                    const mayor = (lista, medir) => lista.reduce((a, b) => medir(b) > medir(a) + 1e-9 ? b : a);
+                                    const suSector = mayor(suyos, sec => peso(delSector(sec)));
+                                    const suDivision = mayor(delSector(suSector), d => peso([d]));
+                                    return {
+                                        total: 1,
+                                        conPesos: true,
+                                        en: (sec) => sec === suSector ? 1 : 0,
+                                        fraccion: (sec, sub) => sec === suSector && (sub === undefined || sub === suDivision.sub) ? 1 : 0
+                                    };
+                                }
                                 return {
                                     total,
                                     conPesos: !!pesos,
@@ -14472,12 +14486,12 @@
                                     const suyos = sectoresDeCategoriaTreemap(d.cat);
                                     if (suyos.indexOf(sector) < 0) return;
                                     const subs = sectoresPropiosTreemap() ? subgruposPropiosTreemap(d.cat, sector) : [];
-                                    if (subs.length) alguno = true;
                                     const div = divisionesDeCategoriaTreemap(d.cat);
                                     (subs.length ? subs : [null]).forEach(sub => {
                                         // Por regiones, dentro de la subregión una pieza por país
                                         (div.paises ? div.paises(sector, sub) : [undefined]).forEach(pais => {
                                             const pieza = piezaDeDivisionTreemap(d, div, sector, sub, pais);
+                                            if (pieza && sub) alguno = true;
                                             if (pieza) piezas.push(Object.assign({}, pieza, { subsectorMapa: sub || SUBSECTOR_SIN_PROPIO_TREEMAP, paisMapa: pais || null }));
                                         });
                                     });
@@ -17277,6 +17291,8 @@
                                     tolerancia: vistaAccesible ? toleranciaTreemapInversiones : 0,
                                     cuenta: cuentaAbierta ? String(cuentaAbierta.id) : null,
                                     sector: sectorAbierto || null,
+                                    // En "$ Tamaño" cada empresa va entera en un solo sector: la curva del sector cambia
+                                    ...(sectorAbierto && esVistaTamano() ? { enteras: true } : {}),
                                     subsector: subsectorAbierto || null,
                                     gicsSector: sectorGicsAbierto || null,
                                     gicsIndustria: industriaGicsAbierta || null,
