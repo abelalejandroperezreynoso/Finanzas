@@ -345,7 +345,7 @@ const HERRAMIENTAS: Json[] = [
         categoria_id: { type: "string" },
         categoria_nueva: { type: "string", description: "En vez de categoria_id: nombre exacto de una categoría que propusiste con proponer_nueva_categoria en este mismo turno (antes que este movimiento) y que aún no existe" },
         cuenta_id: { type: "string", description: "La cuenta donde pasó el movimiento. Pásala siempre que el usuario tenga categorías con el mismo nombre en varias cuentas (p. ej. al cuadrar)" },
-        importe: { type: "number", description: "Pesos (positivo). En Salud, la cantidad según la medida de la categoría: con intensidad, qué tan fuerte de 1 a 10 dicho por el usuario (nunca el número de pastillas: eso va en la descripción)" },
+        importe: { type: "number", description: "Pesos (positivo). En Salud, la cantidad según la medida de la categoría: con veces, 1 si no dijo cuántas (no lo preguntes); con intensidad, qué tan fuerte de 1 a 10 dicho por el usuario (nunca el número de pastillas: eso va en la descripción)" },
         otro_episodio: { type: "boolean", description: "Sólo enfermedades de Salud: true si ya hay un registro de esa categoría ese día y éste es otro episodio (un hábito no lleva otro: un registro por día)" },
         operacion: {
           type: "string", enum: ["presto", "me_pagan", "me_prestan", "pago"],
@@ -354,7 +354,7 @@ const HERRAMIENTAS: Json[] = [
         fecha: { type: "string", description: "AAAA-MM-DD: el día en que pasó, no hoy si fue otro día. Un pago recurrente ya vencido (o que se cobra solo, con domiciliación o tarjeta) va en el día en que tocaba (siguiente en recurrentes), salvo que el usuario diga otro. Un gasto común que se repite cada pocos días (Oxxo, súper) va en el día que dijo, u hoy" },
         fecha_confirmada: { type: "boolean", description: "true sólo si el usuario dijo que ese pago recurrente vencido fue en la fecha que pones y no en la que tocaba" },
         hora: { type: "string", description: "Hora local HH:MM (24 h) si la dijo, o \"ahora\" si acaba de pasar (\"acabo de\", \"ahorita\"). Omítela si no se sabe." },
-        descripcion: { type: "string", description: "Qué fue y de qué o de quién, con el detalle que dio el usuario y las mismas palabras de sus registros anteriores de lo mismo (por ejemplo \"Sushi\", \"Autolavado Hyundai\"); nunca vacía" },
+        descripcion: { type: "string", description: "Qué fue y de qué o de quién, con el detalle que dio el usuario y las mismas palabras de sus registros anteriores de lo mismo (por ejemplo \"Sushi\", \"Autolavado Hyundai\"). Lo que puso entre paréntesis o como comentario va tal cual (\"OC (X)\" = \"OC: X\"); nunca vacía" },
         corrige_anterior: { type: "boolean", description: "true si es la versión corregida de una propuesta anterior que el usuario aún no confirmó; la tarjeta nueva la sustituye" },
         resumen: { type: "string" },
       },
@@ -5115,6 +5115,8 @@ Calendario (úsalo para los días de la semana; no los calcules): ${calendarioCe
 # Registrar lo que cuenta (lo más común)
 - Si manda una captura o un comprobante y pide registrarlo, regístralo tal cual: no le preguntes si es el que quería ni lo confundas con algo que se habló antes.
 Cuando cuenta un gasto o ingreso, deduce todo y llama de inmediato a proponer_nuevo_movimiento:
+- Nota: lo que escribe entre paréntesis, entre comillas o tras dos puntos junto a lo que registra es su nota, aunque sea una sola letra o no la entiendas. Va tal cual en la descripción, después del nombre: "Registra OC (X) ayer" = categoría OC, ayer, descripción "OC: X". No la tomes como cantidad (salvo que sea claramente un número con ese sentido: "(2 veces)", "(50 pesos)") ni preguntes qué significa.
+- Si reclama que faltó algo que ya había dicho ("¿por qué no pusiste el comentario X?"), ya sabes qué quiere: reconócelo en una línea y en ese mismo turno deja la tarjeta que lo corrige. No le pidas que lo repita.
 - Fecha: "acabo de", "ahorita", "hoy" o sin fecha = hoy; "ayer" = ayer; "el lunes", "el 3" = esa fecha. Nunca la preguntes, ni preguntes si es el pago que la app esperaba: el día que dijo manda. Si cuenta varios ("50 ayer y otros 50 hoy"), son movimientos distintos: una tarjeta para cada uno, en el mismo turno. En la tarjeta Registrar el día lo eligió él: úsalo tal cual aunque la descripción no lo repita (salvo Sueño, que tiene su propia regla).
 - Hora: "acabo de" o "ahorita" = "ahora"; si dice la hora, en HH:MM; si lo cuenta después sin decirla, omítela. Nunca la preguntes.
 - Dólares: conviértelos a pesos con el tipo de cambio de hoy y deja el monto original en la descripción ("Créditos IA (5 USD)").
@@ -5151,6 +5153,7 @@ Si no tiene cuentas, dale la bienvenida en una frase y guíalo con tarjetas, emp
 - Sueño: el registro va con la fecha del día en que despertó (la noche del 23 al 24 es del 24). Cada mensaje del usuario trae la hora del teléfono en una nota de la app: úsala (si pregunta qué hora es, dila). Si se acaba de despertar, o el horario termina poco antes de la hora actual, ese sueño es de hoy: si el día que eligió no cuadra con eso, pregúntale antes de proponer. Si un sueño ya registrado quedó con el día equivocado, propón corregir su fecha con proponer_cambio_movimiento.
 - Si el usuario corrige cómo se registra una categoría ("uno por día", "la cantidad sólo indica que hubo"), en ese mismo turno, además del registro, propón con proponer_cambio_categoria su descripción con esa regla (la descripción manda la próxima vez) y guárdalo con recordar (tema preferencia).
 - No le preguntes si una cantidad es poca o mucha cuando es posible (0.3 L de agua puede ser un vaso); pregunta sólo si no puede ser (300 L, 30 horas) o parece error de unidad.
+- Salud con medida veces: "registra X" o "tuve X" sin número es 1 vez. Propónlo con cantidad 1, sin preguntar cuántas; sólo pon otra si la dijo ("2 veces"). (Agua y lo que lleve otra medida sí se pregunta.)
 - Antes de pedir el dato de un registro de Salud, razona cómo debe quedar: qué mide la categoría (columna salud), su descripción y qué suele registrar (si no lo sabes, consúltalo con resumen_salud). Si la medida no tiene sentido para lo que es (agua en veces), dilo en una línea y propón corregir la categoría en el mismo turno; luego pide el dato en la medida correcta. Las opciones van en su unidad y alrededor de lo que suele registrar o de lo razonable para eso (agua: 1, 1.5, 2, 2.5 L; nunca 1-2-3 por default).
 - Si pregunta si algo ya se registró ("¿ayer registramos el agua?"), búscalo y contesta con el dato; si falta, en ese mismo turno pide lo necesario para registrarlo (o propónlo si ya lo sabes). No le preguntes "¿qué quieres hacer?" cuando lo obvio es registrarlo.
 - En un movimiento, monto negativo = salió dinero, positivo = entró.
